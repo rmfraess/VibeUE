@@ -1,6 +1,7 @@
 // Copyright Buckley Builds LLC 2026 All Rights Reserved.
 
 #include "PythonAPI/UAnimSequenceService.h"
+#include "Utils/VibeUEPIEGuard.h"
 #include "Utils/VibeUEToolError.h"
 #include "PythonAPI/USkeletonService.h"
 
@@ -45,27 +46,8 @@
 
 UObject* UAnimSequenceService::LoadAssetAnyState(const FString& AssetPath)
 {
-	if (AssetPath.IsEmpty())
-	{
-		return nullptr;
-	}
-
-	// "/Game/A/B" -> "/Game/A/B.B" so FSoftObjectPath can resolve it
-	FString ObjectPath = AssetPath;
-	if (!ObjectPath.Contains(TEXT(".")))
-	{
-		ObjectPath += TEXT(".") + FPackageName::GetShortName(ObjectPath);
-	}
-
-	// UEditorAssetLibrary::LoadAsset refuses to work while PIE is active (#671);
-	// resolving through FSoftObjectPath works in any editor state.
-	FSoftObjectPath SoftPath(ObjectPath);
-	UObject* Loaded = SoftPath.ResolveObject();
-	if (!Loaded)
-	{
-		Loaded = SoftPath.TryLoad();
-	}
-	return Loaded;
+	// The shared PIE-safe resolver (#671), used by every asset service since #705.
+	return VibeUE::LoadAssetAnyState(AssetPath);
 }
 
 UAnimSequence* UAnimSequenceService::LoadAnimSequence(const FString& AnimPath)
@@ -522,6 +504,8 @@ FString UAnimSequenceService::CreateFromPose(
 	const FString& SavePath,
 	float Duration)
 {
+	// Allowed during PIE on purpose (#671): it creates a new asset through the PIE-safe loader, so no
+	// null-from-LoadAsset can make it overwrite anything; the #705 guard does not apply here.
 	// Validate inputs
 	if (SkeletonPath.IsEmpty())
 	{
@@ -616,6 +600,8 @@ FString UAnimSequenceService::CreateAnimSequence(
 	float FrameRate,
 	const TArray<FBoneTrackData>& BoneTracks)
 {
+	// Allowed during PIE on purpose (#671): it creates a new asset through the PIE-safe loader, so no
+	// null-from-LoadAsset can make it overwrite anything; the #705 guard does not apply here.
 	// Validate inputs
 	if (SkeletonPath.IsEmpty())
 	{
@@ -939,6 +925,7 @@ int32 UAnimSequenceService::GetAnimationFrameCount(const FString& AnimPath)
 
 bool UAnimSequenceService::SetAnimationFrameRate(const FString& AnimPath, float NewFrameRate)
 {
+	VIBEUE_REFUSE_ASSET_WRITE_DURING_PIE("AnimSequenceService.set_animation_frame_rate");
 	UAnimSequence* AnimSeq = LoadAnimSequence(AnimPath);
 	if (!AnimSeq)
 	{
@@ -1344,6 +1331,7 @@ bool UAnimSequenceService::AddCurve(
 	const FString& CurveName,
 	bool bIsMorphTarget)
 {
+	VIBEUE_REFUSE_ASSET_WRITE_DURING_PIE("AnimSequenceService.add_curve");
 	UAnimSequence* AnimSeq = LoadAnimSequence(AnimPath);
 	if (!AnimSeq)
 	{
@@ -1370,6 +1358,7 @@ bool UAnimSequenceService::RemoveCurve(
 	const FString& AnimPath,
 	const FString& CurveName)
 {
+	VIBEUE_REFUSE_ASSET_WRITE_DURING_PIE("AnimSequenceService.remove_curve");
 	UAnimSequence* AnimSeq = LoadAnimSequence(AnimPath);
 	if (!AnimSeq)
 	{
@@ -1394,6 +1383,7 @@ bool UAnimSequenceService::SetCurveKeys(
 	const FString& CurveName,
 	const TArray<FCurveKeyframe>& Keys)
 {
+	VIBEUE_REFUSE_ASSET_WRITE_DURING_PIE("AnimSequenceService.set_curve_keys");
 	UAnimSequence* AnimSeq = LoadAnimSequence(AnimPath);
 	if (!AnimSeq)
 	{
@@ -1433,6 +1423,7 @@ bool UAnimSequenceService::AddCurveKey(
 	float Time,
 	float Value)
 {
+	VIBEUE_REFUSE_ASSET_WRITE_DURING_PIE("AnimSequenceService.add_curve_key");
 	UAnimSequence* AnimSeq = LoadAnimSequence(AnimPath);
 	if (!AnimSeq)
 	{
@@ -1613,6 +1604,7 @@ int32 UAnimSequenceService::AddNotify(
 	float TriggerTime,
 	const FString& NotifyName)
 {
+	VIBEUE_REFUSE_ASSET_WRITE_DURING_PIE("AnimSequenceService.add_notify");
 	UAnimSequence* AnimSeq = LoadAnimSequence(AnimPath);
 	if (!AnimSeq)
 	{
@@ -1704,6 +1696,7 @@ int32 UAnimSequenceService::AddNotifyState(
 	float Duration,
 	const FString& NotifyName)
 {
+	VIBEUE_REFUSE_ASSET_WRITE_DURING_PIE("AnimSequenceService.add_notify_state");
 	UAnimSequence* AnimSeq = LoadAnimSequence(AnimPath);
 	if (!AnimSeq)
 	{
@@ -1775,6 +1768,7 @@ int32 UAnimSequenceService::AddNotifyState(
 
 bool UAnimSequenceService::RemoveNotify(const FString& AnimPath, int32 NotifyIndex)
 {
+	VIBEUE_REFUSE_ASSET_WRITE_DURING_PIE("AnimSequenceService.remove_notify");
 	UAnimSequence* AnimSeq = LoadAnimSequence(AnimPath);
 	if (!AnimSeq)
 	{
@@ -1800,6 +1794,7 @@ bool UAnimSequenceService::SetNotifyTriggerTime(
 	int32 NotifyIndex,
 	float NewTime)
 {
+	VIBEUE_REFUSE_ASSET_WRITE_DURING_PIE("AnimSequenceService.set_notify_trigger_time");
 	UAnimSequence* AnimSeq = LoadAnimSequence(AnimPath);
 	if (!AnimSeq)
 	{
@@ -1827,6 +1822,7 @@ bool UAnimSequenceService::SetNotifyDuration(
 	int32 NotifyIndex,
 	float NewDuration)
 {
+	VIBEUE_REFUSE_ASSET_WRITE_DURING_PIE("AnimSequenceService.set_notify_duration");
 	UAnimSequence* AnimSeq = LoadAnimSequence(AnimPath);
 	if (!AnimSeq)
 	{
@@ -1859,6 +1855,7 @@ bool UAnimSequenceService::SetNotifyTrack(
 	int32 NotifyIndex,
 	int32 TrackIndex)
 {
+	VIBEUE_REFUSE_ASSET_WRITE_DURING_PIE("AnimSequenceService.set_notify_track");
 	UAnimSequence* AnimSeq = LoadAnimSequence(AnimPath);
 	if (!AnimSeq)
 	{
@@ -1883,6 +1880,7 @@ bool UAnimSequenceService::SetNotifyName(
 	int32 NotifyIndex,
 	const FString& NewName)
 {
+	VIBEUE_REFUSE_ASSET_WRITE_DURING_PIE("AnimSequenceService.set_notify_name");
 	UAnimSequence* AnimSeq = LoadAnimSequence(AnimPath);
 	if (!AnimSeq)
 	{
@@ -1923,6 +1921,7 @@ bool UAnimSequenceService::SetNotifyColor(
 	int32 NotifyIndex,
 	FLinearColor NewColor)
 {
+	VIBEUE_REFUSE_ASSET_WRITE_DURING_PIE("AnimSequenceService.set_notify_color");
 	UAnimSequence* AnimSeq = LoadAnimSequence(AnimPath);
 	if (!AnimSeq)
 	{
@@ -1947,6 +1946,7 @@ bool UAnimSequenceService::SetNotifyTriggerChance(
 	int32 NotifyIndex,
 	float TriggerChance)
 {
+	VIBEUE_REFUSE_ASSET_WRITE_DURING_PIE("AnimSequenceService.set_notify_trigger_chance");
 	UAnimSequence* AnimSeq = LoadAnimSequence(AnimPath);
 	if (!AnimSeq)
 	{
@@ -1971,6 +1971,7 @@ bool UAnimSequenceService::SetNotifyTriggerOnServer(
 	int32 NotifyIndex,
 	bool bTriggerOnServer)
 {
+	VIBEUE_REFUSE_ASSET_WRITE_DURING_PIE("AnimSequenceService.set_notify_trigger_on_server");
 	UAnimSequence* AnimSeq = LoadAnimSequence(AnimPath);
 	if (!AnimSeq)
 	{
@@ -1995,6 +1996,7 @@ bool UAnimSequenceService::SetNotifyTriggerOnFollower(
 	int32 NotifyIndex,
 	bool bTriggerOnFollower)
 {
+	VIBEUE_REFUSE_ASSET_WRITE_DURING_PIE("AnimSequenceService.set_notify_trigger_on_follower");
 	UAnimSequence* AnimSeq = LoadAnimSequence(AnimPath);
 	if (!AnimSeq)
 	{
@@ -2019,6 +2021,7 @@ bool UAnimSequenceService::SetNotifyTriggerWeightThreshold(
 	int32 NotifyIndex,
 	float WeightThreshold)
 {
+	VIBEUE_REFUSE_ASSET_WRITE_DURING_PIE("AnimSequenceService.set_notify_trigger_weight_threshold");
 	UAnimSequence* AnimSeq = LoadAnimSequence(AnimPath);
 	if (!AnimSeq)
 	{
@@ -2044,6 +2047,7 @@ bool UAnimSequenceService::SetNotifyLODFilter(
 	const FString& FilterType,
 	int32 FilterLOD)
 {
+	VIBEUE_REFUSE_ASSET_WRITE_DURING_PIE("AnimSequenceService.set_notify_lod_filter");
 	UAnimSequence* AnimSeq = LoadAnimSequence(AnimPath);
 	if (!AnimSeq)
 	{
@@ -2124,6 +2128,7 @@ int32 UAnimSequenceService::AddNotifyTrack(
 	const FString& AnimPath,
 	const FString& TrackName)
 {
+	VIBEUE_REFUSE_ASSET_WRITE_DURING_PIE("AnimSequenceService.add_notify_track");
 	UAnimSequence* AnimSeq = LoadAnimSequence(AnimPath);
 	if (!AnimSeq)
 	{
@@ -2154,6 +2159,7 @@ bool UAnimSequenceService::RenameNotifyTrack(
 	int32 TrackIndex,
 	const FString& NewName)
 {
+	VIBEUE_REFUSE_ASSET_WRITE_DURING_PIE("AnimSequenceService.rename_notify_track");
 	// In UE 5.7, notify tracks don't have editable names - they're just indexed.
 	// This operation is not supported in the current engine version.
 	UE_LOG(LogTemp, Warning, TEXT("UAnimSequenceService::RenameNotifyTrack: Notify tracks in UE 5.7 are implicitly named by index. Custom names are not supported."));
@@ -2164,6 +2170,7 @@ bool UAnimSequenceService::RemoveNotifyTrack(
 	const FString& AnimPath,
 	int32 TrackIndex)
 {
+	VIBEUE_REFUSE_ASSET_WRITE_DURING_PIE("AnimSequenceService.remove_notify_track");
 	UAnimSequence* AnimSeq = LoadAnimSequence(AnimPath);
 	if (!AnimSeq)
 	{
@@ -2234,6 +2241,7 @@ bool UAnimSequenceService::AddSyncMarker(
 	const FString& MarkerName,
 	float Time)
 {
+	VIBEUE_REFUSE_ASSET_WRITE_DURING_PIE("AnimSequenceService.add_sync_marker");
 	UAnimSequence* AnimSeq = LoadAnimSequence(AnimPath);
 	if (!AnimSeq)
 	{
@@ -2264,6 +2272,7 @@ bool UAnimSequenceService::RemoveSyncMarker(
 	const FString& MarkerName,
 	float Time)
 {
+	VIBEUE_REFUSE_ASSET_WRITE_DURING_PIE("AnimSequenceService.remove_sync_marker");
 	UAnimSequence* AnimSeq = LoadAnimSequence(AnimPath);
 	if (!AnimSeq)
 	{
@@ -2300,6 +2309,7 @@ bool UAnimSequenceService::SetSyncMarkerTime(
 	int32 MarkerIndex,
 	float NewTime)
 {
+	VIBEUE_REFUSE_ASSET_WRITE_DURING_PIE("AnimSequenceService.set_sync_marker_time");
 	UAnimSequence* AnimSeq = LoadAnimSequence(AnimPath);
 	if (!AnimSeq)
 	{
@@ -2331,6 +2341,7 @@ bool UAnimSequenceService::SetSyncMarkerTimeByName(
 	float CurrentTime,
 	float NewTime)
 {
+	VIBEUE_REFUSE_ASSET_WRITE_DURING_PIE("AnimSequenceService.set_sync_marker_time_by_name");
 	UAnimSequence* AnimSeq = LoadAnimSequence(AnimPath);
 	if (!AnimSeq)
 	{
@@ -2401,6 +2412,7 @@ bool UAnimSequenceService::GetCompressionInfo(
 
 bool UAnimSequenceService::CompressAnimation(const FString& AnimPath)
 {
+	VIBEUE_REFUSE_ASSET_WRITE_DURING_PIE("AnimSequenceService.compress_animation");
 	UAnimSequence* AnimSeq = LoadAnimSequence(AnimPath);
 	if (!AnimSeq)
 	{
@@ -2869,6 +2881,7 @@ bool UAnimSequenceService::BakePreviewToKeyframes(
 	const FString& InterpMode,
 	FAnimationEditResult& OutResult)
 {
+	VIBEUE_REFUSE_ASSET_WRITE_DURING_PIE("AnimSequenceService.bake_preview_to_keyframes");
 	OutResult.bSuccess = false;
 
 	if (!ActivePreviews.Contains(AnimPath))
@@ -2973,6 +2986,7 @@ bool UAnimSequenceService::ApplyBoneRotation(
 	bool bIsDelta,
 	FAnimationEditResult& OutResult)
 {
+	VIBEUE_REFUSE_ASSET_WRITE_DURING_PIE("AnimSequenceService.apply_bone_rotation");
 	OutResult.bSuccess = false;
 
 	UAnimSequence* AnimSeq = LoadAnimSequence(AnimPath);
@@ -3074,6 +3088,7 @@ bool UAnimSequenceService::CopyPose(
 	const TArray<FString>& BoneFilter,
 	FAnimationEditResult& OutResult)
 {
+	VIBEUE_REFUSE_ASSET_WRITE_DURING_PIE("AnimSequenceService.copy_pose");
 	OutResult.bSuccess = false;
 
 	UAnimSequence* SrcAnim = LoadAnimSequence(SrcAnimPath);
@@ -3185,6 +3200,7 @@ bool UAnimSequenceService::MirrorPose(
 	const FString& MirrorAxis,
 	FAnimationEditResult& OutResult)
 {
+	VIBEUE_REFUSE_ASSET_WRITE_DURING_PIE("AnimSequenceService.mirror_pose");
 	OutResult.bSuccess = false;
 
 	UAnimSequence* AnimSeq = LoadAnimSequence(AnimPath);
@@ -3724,6 +3740,7 @@ FAnimationEditResult UAnimSequenceService::ApplyHandPose(
 	const FString& PoseName,
 	float Alpha)
 {
+	VIBEUE_REFUSE_ASSET_WRITE_DURING_PIE("AnimSequenceService.apply_hand_pose");
 	FAnimationEditResult OutResult;
 	OutResult.bSuccess = false;
 
@@ -4184,7 +4201,62 @@ bool UAnimSequenceService::RetargetPreview(
 // ANIMATION POSE CAPTURE (Visual Feedback)
 // ============================================================================
 
-FAnimationPoseCaptureResult UAnimSequenceService::CaptureAnimationPose(
+USkeletalMesh* UAnimSequenceService::ResolveCaptureMesh(UAnimSequence* Sequence, const FString& MeshPath, FString& Error)
+{
+	USkeleton* Skeleton = Sequence ? Sequence->GetSkeleton() : nullptr;
+	if (!Skeleton)
+	{
+		Error = Sequence ? TEXT("Animation has no skeleton") : TEXT("Failed to load animation");
+		return nullptr;
+	}
+
+	auto CanPlay = [Skeleton](USkeletalMesh* Mesh)
+	{
+		return Mesh && Mesh->GetSkeleton() && Mesh->GetSkeleton()->IsCompatibleForEditor(Skeleton);
+	};
+	if (!MeshPath.IsEmpty())
+	{
+		USkeletalMesh* Mesh = Cast<USkeletalMesh>(LoadAssetAnyState(MeshPath));
+		if (!CanPlay(Mesh))
+		{
+			Error = FString::Printf(TEXT("Cannot play this animation on skeletal mesh '%s'"), *MeshPath);
+			return nullptr;
+		}
+		return Mesh;
+	}
+
+	if (USkeletalMesh* Preview = static_cast<const USkeleton*>(Skeleton)->GetPreviewMesh(); CanPlay(Preview))
+	{
+		return Preview;
+	}
+
+	IAssetRegistry& Registry = FModuleManager::LoadModuleChecked<FAssetRegistryModule>("AssetRegistry").Get();
+	TArray<FAssetData> Meshes;
+	Registry.GetAssetsByClass(USkeletalMesh::StaticClass()->GetClassPathName(), Meshes, true);
+	const FSoftObjectPath TargetSkeleton(Skeleton);
+	Meshes.RemoveAll([&TargetSkeleton](const FAssetData& Asset)
+	{
+		FString Tag;
+		return !Asset.GetTagValue(TEXT("Skeleton"), Tag)
+			|| FSoftObjectPath(FPackageName::ExportTextPathToObjectPath(Tag)) != TargetSkeleton;
+	});
+	Meshes.Sort([](const FAssetData& A, const FAssetData& B)
+	{
+		return A.GetSoftObjectPath().LexicalLess(B.GetSoftObjectPath());
+	});
+	for (const FAssetData& Asset : Meshes)
+	{
+		if (USkeletalMesh* Mesh = Cast<USkeletalMesh>(Asset.GetAsset()); CanPlay(Mesh))
+		{
+			return Mesh;
+		}
+	}
+	Error = FString::Printf(TEXT("Could not find a capture mesh for skeleton '%s'"), *Skeleton->GetPathName());
+	return nullptr;
+}
+
+static FAnimationPoseCaptureResult RenderAnimationPose(
+	UAnimSequence* AnimSeq, USkeletalMesh* SkeletalMesh,
 	const FString& AnimPath,
 	float Time,
 	const FString& OutputPath,
@@ -4195,6 +4267,7 @@ FAnimationPoseCaptureResult UAnimSequenceService::CaptureAnimationPose(
 	FAnimationPoseCaptureResult OutResult;
 	OutResult.bSuccess = false;
 	OutResult.AnimPath = AnimPath;
+	OutResult.SkeletalMeshPath = SkeletalMesh->GetPathName();
 	OutResult.CapturedTime = Time;
 
 	// Validate and set defaults
@@ -4209,58 +4282,6 @@ FAnimationPoseCaptureResult UAnimSequenceService::CaptureAnimationPose(
 		FString ScreenshotsDir = FVibeUEPaths::GetScreenshotsDir();
 		FString AnimName = FPaths::GetBaseFilename(AnimPath);
 		ActualOutputPath = ScreenshotsDir / FString::Printf(TEXT("%s_%.2fs.png"), *AnimName, Time);
-	}
-
-	// Load animation
-	UAnimSequence* AnimSeq = LoadAnimSequence(AnimPath);
-	if (!AnimSeq)
-	{
-		OutResult.ErrorMessage = FString::Printf(TEXT("Failed to load animation: %s"), *AnimPath);
-		return OutResult;
-	}
-
-	USkeleton* Skeleton = AnimSeq->GetSkeleton();
-	if (!Skeleton)
-	{
-		OutResult.ErrorMessage = TEXT("Animation has no skeleton");
-		return OutResult;
-	}
-
-	// Find compatible skeletal mesh
-	USkeletalMesh* SkeletalMesh = nullptr;
-	{
-		IAssetRegistry& AssetRegistry = FModuleManager::LoadModuleChecked<FAssetRegistryModule>("AssetRegistry").Get();
-		FARFilter Filter;
-		Filter.ClassPaths.Add(USkeletalMesh::StaticClass()->GetClassPathName());
-		Filter.bRecursivePaths = true;
-
-		TArray<FAssetData> FoundMeshes;
-		AssetRegistry.GetAssets(Filter, FoundMeshes);
-
-		FString SkeletonPath = Skeleton->GetPathName();
-		for (const FAssetData& AssetData : FoundMeshes)
-		{
-			FAssetDataTagMapSharedView::FFindTagResult SkeletonTag = AssetData.TagsAndValues.FindTag("Skeleton");
-			if (SkeletonTag.IsSet())
-			{
-				FString MeshSkeletonPath = SkeletonTag.GetValue();
-				if (MeshSkeletonPath.Contains(Skeleton->GetName()))
-				{
-					SkeletalMesh = Cast<USkeletalMesh>(AssetData.GetAsset());
-					if (SkeletalMesh)
-					{
-						break;
-					}
-				}
-			}
-		}
-	}
-
-	if (!SkeletalMesh)
-	{
-		OutResult.ErrorMessage = FString::Printf(
-			TEXT("Could not find a compatible skeletal mesh for skeleton %s"), *Skeleton->GetName());
-		return OutResult;
 	}
 
 	// Clamp time to animation duration
@@ -4439,13 +4460,34 @@ FAnimationPoseCaptureResult UAnimSequenceService::CaptureAnimationPose(
 	return OutResult;
 }
 
+FAnimationPoseCaptureResult UAnimSequenceService::CaptureAnimationPose(
+	const FString& AnimPath,
+	float Time,
+	const FString& OutputPath,
+	const FString& CameraAngle,
+	int32 ImageWidth,
+	int32 ImageHeight,
+	const FString& SkeletalMeshPath)
+{
+	UAnimSequence* Sequence = LoadAnimSequence(AnimPath);
+	FAnimationPoseCaptureResult Result;
+	Result.AnimPath = AnimPath;
+	Result.CapturedTime = Time;
+	if (USkeletalMesh* Mesh = ResolveCaptureMesh(Sequence, SkeletalMeshPath, Result.ErrorMessage))
+	{
+		return RenderAnimationPose(Sequence, Mesh, AnimPath, Time, OutputPath, CameraAngle, ImageWidth, ImageHeight);
+	}
+	return Result;
+}
+
 TArray<FAnimationPoseCaptureResult> UAnimSequenceService::CaptureAnimationSequence(
 	const FString& AnimPath,
 	const FString& OutputDirectory,
 	int32 FrameCount,
 	const FString& CameraAngle,
 	int32 ImageWidth,
-	int32 ImageHeight)
+	int32 ImageHeight,
+	const FString& SkeletalMeshPath)
 {
 	TArray<FAnimationPoseCaptureResult> Results;
 
@@ -4465,6 +4507,14 @@ TArray<FAnimationPoseCaptureResult> UAnimSequenceService::CaptureAnimationSequen
 		return Results;
 	}
 
+	FAnimationPoseCaptureResult MeshError;
+	MeshError.AnimPath = AnimPath;
+	USkeletalMesh* Mesh = ResolveCaptureMesh(AnimSeq, SkeletalMeshPath, MeshError.ErrorMessage);
+	if (!Mesh)
+	{
+		Results.Init(MeshError, FrameCount);
+		return Results;
+	}
 	float Duration = AnimSeq->GetPlayLength();
 	float TimeStep = Duration / FMath::Max(1, FrameCount - 1);
 
@@ -4488,7 +4538,7 @@ TArray<FAnimationPoseCaptureResult> UAnimSequenceService::CaptureAnimationSequen
 		float Time = (FrameCount > 1) ? (i * TimeStep) : 0.0f;
 		FString OutputPath = FString::Printf(TEXT("%sframe_%03d.png"), *ActualOutputDir, i);
 
-		Results.Add(CaptureAnimationPose(AnimPath, Time, OutputPath, CameraAngle, ImageWidth, ImageHeight));
+		Results.Add(RenderAnimationPose(AnimSeq, Mesh, AnimPath, Time, OutputPath, CameraAngle, ImageWidth, ImageHeight));
 	}
 
 	return Results;

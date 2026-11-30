@@ -26,17 +26,27 @@ and remapping through the existing engine Python API; no native service rebuild.
 > The old **`manage_asset` MCP tool is GONE.** VibeUE's `AssetDiscoveryService` was trimmed to only
 > the crash-safe delta the engine doesn't provide:
 >
-> **MCP tools still on `AssetDiscoveryService` (just two):**
+> **MCP tools on `AssetDiscoveryService`:**
 >
 > | Tool | Why it survives |
 > |---|---|
+> | `mesh_summary(mesh_path)` | One small answer (about 0.5-1 KB) to "is it Nanite, how many triangles per LOD, which screen sizes, which slots, what collision": Epic's `StaticMeshToolset` needs one call per number and has nothing for Nanite settings or simple shapes. See "Static mesh summary" below |
 > | `reimport_asset(asset_path, new_source_path)` | Nothing in Epic's toolset surface reimports an asset |
-> | `export_texture(asset_path, file_path)` | Epic's `TextureToolset.ExportPng` is **PNG-only and `UTexture2D`-only**; this goes through `AssetTools::ExportAssets`, so it uses whichever registered exporter matches the asset and format. Use `ExportPng` when a PNG of a 2D texture is all you need. Note only the **directory** part of the path is used -- the exporter names the file |
+> | `export_texture(asset_path, file_path)` -> written path | Epic's `TextureToolset.ExportPng` is **PNG-only and `UTexture2D`-only**; this writes exactly `file_path` in the format of its extension (png, tga, bmp, exr, hdr, dds, jpg) through a registered exporter that accepts the texture, and refuses with the formats it CAN be written as. See "Export a texture" below |
 >
 > **Python-only helpers** (still callable as `unreal.AssetDiscoveryService.*` from `execute_python`,
 > but no longer MCP tools, so don't look for them in `list_toolsets`):
-> `import_asset(src, dest_folder, name)` → `(path, err)` and
+> `import_asset(src, dest_folder, name)` → `(path, err)`,
+> `import_mesh_into_fresh_folder(src, dest_folder)` → result struct, and
 > `delete_asset_unattended(path, force)` → result struct.
+>
+> `import_mesh_into_fresh_folder` imports an FBX, OBJ, glTF or GLB into a `/Game` subfolder that must be
+> empty (on disk and in the asset registry; anything there is refused before the importer runs), with
+> replacement off, and saves only what it created. Read `success`, `main_asset`, `created_assets`
+> (every asset the import made, also on a failure), `external_materials` (existing project materials
+> Interchange bound to the mesh instead of creating new ones) and `error_message`. Epic's
+> `StaticMeshToolset` / `SkeletalMeshToolset` `ImportFile` with `bReplaceExisting` false also refuses to
+> overwrite, but checks only the main asset's name and does not report reused materials.
 >
 > **Everything else now belongs to the engine. Use these:**
 >
@@ -184,25 +194,25 @@ level. Non-Blueprint assets you never loaded (textures, meshes written by a fact
 ### 🔀 ALL open assets / ALL selections / open an asset — use Epic's `EditorAppToolset`
 
 VibeUE covers the **single/primary** queries above; the **list-all** and **open** operations live on
-Epic's native `EditorToolset.EditorAppToolset` (call via `call_tool`; returns `{"returnValue": [...]}`
-of package-path strings). These are NOT Python-bound — they only work through `call_tool`:
+Epic's native `EditorToolset.EditorAppToolset` (in a script, `await call_tool(...)` returns the list
+directly — no `returnValue` envelope — of object-path strings such as `/Game/BP/BP_X.BP_X`). These are
+NOT Python-bound — they only work through `call_tool`:
 
 | Need | Call |
 |---|---|
-| All assets open in editors | `call_tool("GetOpenAssets", "EditorToolset.EditorAppToolset")` |
-| All Content Browser selections | `call_tool("GetSelectedAssets", "EditorToolset.EditorAppToolset")` |
-| Open an asset in its editor | `call_tool("OpenEditorForAsset", "EditorToolset.EditorAppToolset", {"assetPath": "/Game/.../BP_X"})` |
+| All assets open in editors | `await call_tool("EditorToolset.EditorAppToolset.GetOpenAssets")` |
+| All Content Browser selections | `await call_tool("EditorToolset.EditorAppToolset.GetSelectedAssets")` |
+| Open an asset in its editor | `await call_tool("EditorToolset.EditorAppToolset.OpenEditorForAsset", assetPath="/Game/.../BP_X")` |
 
 ```python
 # "Show me all open Blueprints" = Epic GetOpenAssets + a type filter
-opens = call_tool("GetOpenAssets", "EditorToolset.EditorAppToolset")["returnValue"]
+opens = await call_tool("EditorToolset.EditorAppToolset.GetOpenAssets")
 bps = [p for p in opens if isinstance(unreal.load_asset(p), unreal.Blueprint)]
 
-# "Open the selected asset" = VibeUE primary-selection + Epic OpenEditorForAsset
-sel = vibeue.exec_tool("EditorToolset.EditorAppToolset", "GetSelectedAssets")
+# "Open the selected asset" = Epic GetSelectedAssets + OpenEditorForAsset
+sel = await call_tool("EditorToolset.EditorAppToolset.GetSelectedAssets")
 if sel:
-    call_tool("OpenEditorForAsset", "EditorToolset.EditorAppToolset",
-              {"assetPath": str(sel.package_name)})
+    await call_tool("EditorToolset.EditorAppToolset.OpenEditorForAsset", assetPath=sel[0])
 ```
 
 ### 🚨 Never list broad paths — a `/Game` listing can return 30,000+ assets
@@ -451,9 +461,63 @@ print(path or err)
 # Textures: the engine importer (args per its schema -- check with get_symbol on the toolset):
 vibeue.exec_tool("EditorToolset.TextureToolset", "import_file", {"file": "C:/Textures/logo.png", "destination": "/Game/Textures"})
 
-# Export (project → file system)
-unreal.AssetDiscoveryService.export_texture("/Game/Textures/T_Logo", "C:/Exports/logo.png")
+# Export (project → file system): writes exactly this file, returns its absolute path, raises with the reason
+written = unreal.AssetDiscoveryService.export_texture("/Game/Textures/T_Logo", "C:/Exports/logo.png")
 ```
+
+### Static mesh summary: `mesh_summary`
+
+```python
+s = unreal.AssetDiscoveryService.mesh_summary("/Game/Foliage/SM_Oak_A")
+s.bounds_min, s.bounds_max              # local box, cm (Approx Size = max - min)
+[(l.triangles, l.vertices, l.screen_size, l.sections) for l in s.lods]   # render LODs (a Nanite mesh: its fallback)
+s.auto_compute_lod_screen_size
+s.nanite, s.nanite_triangles, list(s.nanite_settings)   # settings that differ from defaults: "KeepPercentTriangles=0.500000"
+[(x.slot, x.material) for x in s.slots]
+s.collision_complexity, s.collision_profile, s.simple_collision    # "UseDefault", "BlockAll", "1 box, 3 convex"
+```
+
+Over MCP: `call_tool("VibeUE.AssetDiscoveryService", "MeshSummary", {"meshPath": "/Game/..."})`. Screen sizes are the
+render data's (the computed ones while auto compute is on), matching `StaticMeshToolset.GetLodThresholds`. It raises
+for a path that is not a StaticMesh. A foliage type's own settings: `FoliageService.foliage_summary` (foliage skill);
+a material instance's overrides: `MaterialNodeService.material_instance_overrides` (materials skill).
+
+### Export a texture: use `export_texture`, NOT `AssetExportTask` + `TextureExporterPNG`
+
+**Never export a texture with `unreal.AssetExportTask` and an explicit exporter (`TextureExporterPNG`,
+`TextureExporterTGA`, ...).** `RunAssetExportTask` calls the exporter without asking whether it takes the texture, and
+`UTextureExporterGeneric::ExportBinary` then hits `check(SupportsTexture(Texture))` (EditorFactories.cpp): an assert
+that **kills the editor**. It happened twice in one week: an HDR-source virtual texture and a texture whose source format
+the PNG exporter does not take. A texture with no source data (made at run time, cooked) asserts even earlier, in the
+generic exporter's `SupportsObject` (`check(0)`), so `AssetTools.export_assets` of such a texture is fatal too.
+
+`unreal.AssetDiscoveryService.export_texture(asset_path, file_path)` asks every registered exporter's
+`SupportsObject` first (after ruling out a texture without source data), writes exactly `file_path`, checks the file
+is on disk and returns its absolute path. Anything else raises a script error that says why:
+
+| Source format of the texture | Extensions it can be written as |
+|---|---|
+| BGRA8, G8 (any compression: BC1-BC7, BC4 / TC_Alpha, Grayscale ...) | png, tga, bmp, dds |
+| 16-bit (RGBA16, G16) | png, dds |
+| HDR float (an .exr import: RGBA16F, RGBA32F, R16F, R32F) | exr, dds |
+| BGRE8 (a Radiance .hdr import, which the importer makes a long-lat TextureCube) | hdr |
+| a JPEG import (stored JPEG bits) | also jpg (no re-compression; read in engine source, not run) |
+| no source data (run-time or cooked texture) | refused |
+
+```python
+try:
+    path = unreal.AssetDiscoveryService.export_texture("/Game/Env/T_Rock_N", "C:/Exports/T_Rock_N.png")
+except Exception as e:      # e.g. "no exporter writes this texture (source RGBA16F 2048x2048) as .png;
+    print(e)                #       it can be written as: dds, exr"
+```
+
+- The table was measured with `scripts/tests/texture_export_regression.py` (30 cases, virtual textures included); the
+  refusal message lists what THIS texture can be written as, so read it instead of guessing.
+- The extension decides the format and is required; an existing file is overwritten; a relative path is under the
+  project directory.
+- A UDIM / multi-layer source would need several files: refused (export it from the Content Browser).
+- Changed on 5-9 (#696): it used to use only the directory of `file_path`, name the file after the asset and return
+  `True` whatever happened.
 
 ### Editor State & Content Browser (VibeUE)
 
