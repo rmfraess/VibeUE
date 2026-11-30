@@ -1682,7 +1682,7 @@ def safe_reload_level(*, confirm_discard: bool = False, force: bool = False) -> 
     if package.startswith("/Temp/"):
         raise LevelReloadRefused(
             "safe_reload_level: the open level {} was never saved, so there is nothing on disk to reload. Open a "
-            "saved map with vibeue.safe_load_level(path) (it discards a dirty /Temp level).".format(package))
+            "saved map with vibeue.safe_load_level(path) (pass discard_temp=True to drop a dirty /Temp level).".format(package))
     world_path = "{}.{}".format(package, package.rsplit("/", 1)[-1])
     dirty_maps = _dirty_map_package_names()
     discarded = [p for p in dirty_maps if p == package or not p.startswith("/Temp/")]
