@@ -1,7 +1,7 @@
 ---
 name: materials
 display_name: Material System
-description: Create and edit materials and material instances — graph nodes, parameters, functions, custom HLSL, and instance overrides. In UE 5.9 this is Epic's MaterialToolset / MaterialInstanceToolset / ObjectToolset via `call_tool`; VibeUE keeps one graph call (create_collection_parameter). Use when the user asks to create or edit a material/material instance, wire material nodes, add material parameters, set blend/shading modes, or recreate a material graph. For landscape materials load landscape-materials.
+description: Create and edit materials and material instances — graph nodes, parameters, functions, custom HLSL, and instance overrides. In UE 5.9 this is Epic's MaterialToolset / MaterialInstanceToolset / ObjectToolset via `call_tool`; VibeUE keeps one graph call (create_collection_parameter) and one read-back, material_instance_overrides (only what an instance overrides, with the parent's values). Use when the user asks to create or edit a material/material instance, wire material nodes, add material parameters, set blend/shading modes, or recreate a material graph. For landscape materials load landscape-materials.
   Also use for generated organic PBR detail, texture seams, projection coordinates, and surface-normal diagnosis.
 vibeue_classes:
   - MaterialNodeService
@@ -28,7 +28,7 @@ LOD-section mapping helper before changing the shader or buying new textures.
 ## 🚨 Who owns what (read this first — the wrong call style just fails)
 
 `UMaterialService` **no longer exists** (all 16 tools deleted). `UMaterialNodeService` is down to
-**one** call. Other operations use Epic's toolsets or native Unreal Python.
+**one** call and one read-back (`material_instance_overrides`). Other operations use Epic's toolsets or native Unreal Python.
 
 | Call style | What it covers |
 |---|---|
@@ -37,7 +37,7 @@ LOD-section mapping helper before changing the shader or buying new textures.
 | **`call_tool`** → `EditorToolset.ObjectToolset` | **any** property on a material, instance or expression — this is how you set `ParameterName`, `DefaultValue`, `Group`, `SortPriority`, `BlendMode`, a Custom node's `Code`/`OutputType`/`Inputs` |
 | **`call_tool`** → `EditorToolset.AssetToolset` | `Exists`, `SaveAsset`, `Duplicate`, `Delete`, `GetReferencers`, `GetDependencies` |
 | **`call_tool`** → `EditorToolset.EditorAppToolset` | `OpenEditorForAsset` |
-| **`execute_python`** → `unreal.MaterialNodeService` | **only** `create_collection_parameter` |
+| **`execute_python`** → `unreal.MaterialNodeService` | `create_collection_parameter`, and the read-back `material_instance_overrides` (also an MCP tool) |
 
 ```python
 MT  = "EditorToolset.MaterialToolset"
@@ -90,6 +90,30 @@ wrap its `.object_path` in a `refPath` rather than passing the struct itself.
 
 Every other node — parameters, math, texture samples, Custom HLSL — is `AddExpression`.
 
+### ✅ What does this instance change? `material_instance_overrides`, not a dump of every parameter
+
+Reading an instance through `ListParameters` + one `Get*Parameter` per name returns every inherited default (four
+foliage instances once came to tens of thousands of characters) and still does not say which values the instance
+overrides. `material_instance_overrides(path)` returns only the parameters THIS instance overrides (scalar, vector,
+texture, font, virtual texture, static switch, static component mask), each with the parent's value beside it:
+
+```python
+o = unreal.MaterialNodeService.material_instance_overrides("/Game/Foliage/MI_Oak_Leaves")
+print(o.parent, o.base_material)
+for p in o.overrides:       # name, type, value, parent_value (all text)
+    print(f"{p.name} [{p.type}] = {p.value}   (parent: {p.parent_value})")
+# Roughness [Scalar] = 0.2   (parent: 0.5)
+# Tint [Vector] = 0.1, 0.2, 0.3, 1   (parent: 1, 1, 1, 1)
+# UseTexture [StaticSwitch] = true   (parent: false)
+```
+
+- Over MCP: `call_tool("VibeUE.MaterialNodeService", "MaterialInstanceOverrides", {"materialInstancePath": ...})`;
+  a typical instance is a few hundred bytes.
+- An override made further up an instance chain is the PARENT's value (`parent_value`), not this instance's override.
+- Values are text: scalars `0.35`, vectors `R, G, B, A`, objects as object paths (`None` when empty), switches
+  `true` / `false`, masks the set channels (`RG`). Layered parameters are named `Name [layer N]` / `[blend N]`.
+- It raises (a Python exception, an MCP tool error) for a path that is not a material instance.
+
 ### ✅ Pin names: what you read is what connect accepts
 
 `MaterialToolset.GetExpressionInputNames` and `MaterialToolset.ConnectExpressions` are both driven
@@ -137,7 +161,7 @@ signal that the texture branch never reaches an output. `GetStatistics` also wor
 MaterialInstance (it takes a `UMaterialInterface`), so an instance's static-switch permutation can be
 measured the same way.
 
-Visual confirmation: `call_tool("OpenEditorForAsset", "EditorToolset.EditorAppToolset", {"assetPath": path})`,
+Visual confirmation: `await call_tool("EditorToolset.EditorAppToolset.OpenEditorForAsset", assetPath=path)`,
 then capture with `EditorAppToolset` and `attach_image(...)` the result.
 
 > ⚠️ Best-effort focus: with many asset editors open as tabs, the editor tab may not switch
@@ -348,6 +372,7 @@ its own sampler). Feed `TextureSize` from a `Constant3Vector`, or `Multiply(Scal
   set properties, and build a graph node by node.
 - **`reference.md`** — the full tool inventory, parameter expression classes, output names, enum
   formats, reading a graph, duplicate-and-retarget, and Material Function authoring.
+- **`function-rebuild.md`** — rebuilding a Material Function gives its callers new pins ("Missing ... input"); copied `.uasset`s are not a valid "before".
 
 ## Verification
 
@@ -372,6 +397,7 @@ the graph should sample. `AssetToolset.SaveAsset` to persist.
 
 Open these with the paths below; UE rewrites them to absolute paths when it serves this skill.
 
+- [function-rebuild](function-rebuild.md) - Rebuilding a Material Function gives callers new pins; copied assets are not a valid before.
 - [reference](reference.md) - Material reference — the UE 5.9 tool inventory, parameter expression classes, material output names, enum formats, reading a graph, duplicate-and-ret...
 - [workflows](workflows.md) - Step-by-step material authoring workflows — create a material, material instance, texture/math/function-call/custom-HLSL/collection/static-switch node...
 - [scripts/create_instance.txt](scripts/create_instance.txt) - runnable sample

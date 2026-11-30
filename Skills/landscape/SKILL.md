@@ -54,9 +54,10 @@ this `SKILL.md` on disk) directly:
 | Sub-doc | When to load |
 |---------|--------------|
 | `return-types.md` | Exact property names of `LandscapeInfo_Custom`, `LandscapeLayerInfo_Custom`, `LandscapeSplinePointInfo`, `LandscapeSplineSegmentInfo`, `LandscapeSplineMeshEntryInfo`. |
-| `workflows-creation.md` | Creating landscapes, getting info, importing/exporting heightmaps, recreating splines, copying terrain/paint layers between landscapes, calculating side-by-side offsets, reading height data in a region. |
-| `workflows-editing.md` | Sculpting, direct region editing, procedural noise, painting layers, setting material, querying terrain, LandscapeGrassType creation/cloning, full landscape cloning, existence checks, heightmap sizing utilities. |
+| `workflows-creation.md` | Creating landscapes, getting info, importing/exporting heightmaps, guarded re-imports (`expected_baseline`, `diff_heightmap`), region imports, recreating splines, copying terrain/paint layers between landscapes, calculating side-by-side offsets, reading height data in a region. |
+| `workflows-editing.md` | Sculpting, direct region editing, procedural noise, painting layers, setting material and checking what renders (`get_render_materials`), querying terrain, LandscapeGrassType creation/cloning, full landscape cloning, existence checks, heightmap sizing utilities. |
 | `intelligent-sculpting.md` | v3 semantic features (mountain/valley/ridge/plateau/crater/terraces/erosion/blend), terrain analysis (slope/normal/flat areas), mesh projection, batch line traces, complete v3 workflow example. |
+| `finishing-order.md` | The order after any height, weight or material change: assign the material again, build grass maps, build Nanite, save. Why grass vanishes after a material edit. |
 
 ## Critical Rules
 
@@ -86,6 +87,12 @@ Creating landscapes with many components is SLOW. Python execution has a 30-seco
 
 A `.raw` import needs the `<name>.json` sidecar (width, height, bpp) that `export_heightmap` writes beside it; a
 headless `.raw` from elsewhere fails since UE 5.9 Preview 2: rename it `.r16` or use `.png`.
+
+**A plain import replaces every height of its edit layer, hand sculpting included.** When a person may have
+sculpted since your last import, pass that import's file as `expected_baseline`: the call refuses (writing nothing)
+and lists the vertices that differ; `keep_hand_edits=True` imports around them. `diff_heightmap(label, png)` shows
+them first; `import_heightmap_region(label, png, start_x, start_y)` writes only a rectangle. See
+workflows-creation.md "Re-import without destroying hand sculpting".
 
 Import with the engine's `LandscapeEditorSubsystem`:
 
@@ -223,6 +230,20 @@ else:
     print("save failed:", res.error_message)   # e.g. a read-only / source-controlled file
 ```
 
+### Reads do not dirty the map
+
+Every LandscapeService read leaves the map clean and adds nothing to the undo history: `get_height_at_location`,
+`get_height_in_region`, `get_layer_weights_at_location`, `get_weights_in_region`, `export_heightmap`,
+`export_weight_map`, `get_hole_at_location`, `analyze_terrain`, `get_slope_at_location`, `get_normal_at_location`,
+`get_slope_map`, `find_flat_areas`, `diff_heightmap`. So a dirty map after your reads means someone **wrote**:
+a person's unsaved edit or one of your own writes; do not save it without knowing which.
+
+(Before VibeUE 5-9 of 2026-11-25 each of these marked the map dirty and, in an `execute_python` script without a
+top-level `await`, left an "Execute Python script" undo entry holding the heightmap textures' `Source`: the engine's
+`FLandscapeEditDataInterface` calls `Texture->Modify()` on first access, read or write. The service now reads with
+dirtying off and no transaction; the values are the same to the bit. Epic's own `ULandscapeInfo::ExportHeightmap`
+and a bare `FLandscapeEditDataInterface` / `TAlphamapAccessor` in your own C++ still dirty.)
+
 ### Blocky / faceted flat areas (plains)
 
 Low-res source DEMs upsampled to landscape resolution show planar facets on flat terrain. Fixes,
@@ -233,6 +254,19 @@ in order of preference:
 2. Increase `blur_passes` (20–40) on `terrain_data generate_heightmap` for plains-heavy regions.
 3. Material-level smoothing without touching heights: derive a world-space smoothed normal in the
    landscape material (see `landscape-materials` skill) when height data must stay pixel-exact.
+
+### Nanite landscape and displacement
+
+`unreal.LandscapeService.set_nanite_landscape(label, enable=True, force_rebuild=False, skirt=False, nanite_lod_index=0)`
+enables Nanite and builds the mesh now (about 30 s for 1009 x 1009); save the map afterwards, the mesh lives in it. Do not
+set `enable_nanite` from Python with `landscape.Nanite.LiveRebuildOnModification 1`: the engine asserts.
+
+- Landscape grass: `build_landscape_grass_maps(force)` builds the grass maps (then save the map). A change of the landscape's
+  material or weights throws them away, and grass silently draws nothing until they are built again.
+- Displacement needs the Nanite landscape plus a material with `enable_tessellation`, the Displacement input and
+  `set_base_material_usage(m, unreal.MaterialUsage.MATUSAGE_NANITE)`.
+- **The engine multiplies `displacement_scaling.magnitude` by the landscape's scale.** For 8 cm on a landscape of scale 300
+  write `8 / 300`; a plain 8 draws 24 m spikes. Set `enable_displacement_fade` so distant ground costs nothing.
 
 ### Landscape Scale
 
@@ -377,7 +411,8 @@ Do this in separate steps:
 | `layer.name` on a `get_landscape_info().layers` entry | `layer.layer_name` (LandscapeLayerInfo_Custom property) |
 | `LandscapeService.create_spline_control_point(...)` (no such method) | `LandscapeService.create_spline_point(...)` -- no "control" in the name |
 | `LandscapeMaterialService.add_material_layer(...)` (no such method) | `ObjectToolset.SetProperties` on the LayerBlend expression's `Layers` (read with `GetProperties`, append) |
-| `LandscapeService.set_landscape_property` / `set_landscape_visibility` (cut) | `unreal.LandscapeService.set_landscape_material(label, path)` (Python; it notifies World Partition proxies) or `ObjectToolset.SetProperties` on the landscape actor (`{"LandscapeMaterial": "<object path>"}`); `LevelToolset.SetActorHidden` — see workflows-editing.md |
+| `LandscapeService.set_landscape_property` / `set_landscape_visibility` (cut) | `unreal.LandscapeService.set_landscape_material(label, path)` (Python; it notifies World Partition proxies) or `ObjectToolset.SetProperties` on the landscape actor (`{"LandscapeMaterial": "<object path>"}`), then `get_render_materials(label)` to verify what renders; `LevelToolset.SetActorHidden` — see workflows-editing.md |
+| Judging a landscape material's cost or look from the base material's Stats, or `set_material` on a PIE component | `get_render_materials(label)`: per painted-layer permutation the instruction / sample counts and compile errors, and which components fall back to the default material |
 | `connect_spline_points(..., tangent_length=25.0)` ignoring negative source | Pass `tangent_length=seg.start_tangent_length, end_tangent_length=seg.end_tangent_length` — **both** tangents are needed for exact shape |
 | Only passing `tangent_length` to `connect_spline_points` | Must also pass `end_tangent_length=seg.end_tangent_length` — end tangent is typically negative (UE convention). Omitting it defaults to `-start_tangent` which is usually correct for NEW splines, but when copying, always pass both explicitly |
 | `create_spline_point("L", location=vec)` | Parameter is `world_location`, NOT `location`: `create_spline_point("L", world_location=vec)` |
@@ -455,6 +490,7 @@ material skill through `GetSkills` (AgentSkillToolset):
 - Pixel mapping: origin is the proxy min corner, `world = min + px * scale`, `worldZ = (H - 32768) * 100/128`, no row flip; check against a known trace height before writing.
 - `import_heightmap_from_file` does not write proxies to disk — call `save_landscape` (or `save_packages` the Landscape and every proxy). Use `get_last_landscape_write` to see what changed, since the dirty list is unreliable right after landscape calls.
 - `flatten_at_location` and `set_height_in_region` read and write the same edit layer now, so a region write stays inside its brush on World Partition; `apply_erosion` was always safe.
+- A vertex on a component border is stored in both components. Every height writer (set_height_in_region, the brushes, raise_lower_region, the semantic features, the imports) now writes both copies; before VibeUE 5-9 of 2026-11-25 a write whose rectangle started, ended or lay on a border wrote one copy and the border row never showed (#717). To check a landscape for it: `export_heightmap` then `diff_heightmap` on that file must report 0 differences when the landscape has a single edit layer.
 - `load_level` from Python leaves all WP cells unloaded for the rest of the session, and creating a landscape headless produces a broken landscape (zero heights, no collision).
 - Delete a landscape together with its streaming proxies via `LandscapeEditorSubsystem.delete_landscape(L)` (load all proxies first); destroying proxy actors by hand crashes the editor.
 - The edit-layer merge can re-surface old garbage after a later merge (a brush spawn, `apply_splines_to_landscape`); re-verify landmarks by trace after any landscape-touching op.
@@ -464,6 +500,7 @@ material skill through `GetSkills` (AgentSkillToolset):
 
 Open these with the paths below; UE rewrites them to absolute paths when it serves this skill.
 
+- [finishing-order](finishing-order.md) - Order after a landscape height, weight or material change: material, grass maps, Nanite, save.
 - [intelligent-sculpting](intelligent-sculpting.md) - v3 semantic terrain features (create_mountain/valley/ridge/plateau/crater/terraces, apply_erosion, blend_terrain_features), terrain analysis (analyze_...
 - [return-types](return-types.md) - Exact property names for LandscapeService return types (LandscapeCreateResult, LandscapeInfo_Custom, LandscapeLayerInfo_Custom, LandscapeSplinePointIn...
 - [workflows-creation](workflows-creation.md) - Workflows for creating landscapes, querying landscape info, importing/exporting heightmaps (with resolution matching), recreating splines across lands...

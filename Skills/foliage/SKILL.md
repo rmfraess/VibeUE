@@ -35,9 +35,16 @@ keywords:
 
 All placement methods require a valid `UStaticMesh` or `UFoliageType` asset path. Use `get_symbol('unreal.FoliageService')` to see available methods.
 
-### Surface Trace
+### Surface Trace: ignore invisible blockers with `trace_landscape_only`
 
 All scatter/add methods trace downward to find the ground surface. If no surface is hit (e.g., position is outside the landscape bounds), that instance is rejected. Check `instances_rejected` in the result.
+
+By default the trace stops on the **first WorldStatic blocker** from high above. In a level with an invisible ceiling,
+a blocking volume or any mesh over the play area, every instance lands ON that blocker (44,000 plants once stood on a
+level's ceiling slab). Pass `trace_landscape_only=True` (all four placement calls) to trace only landscapes (with the
+scatter calls, only `landscape_name_or_label` when it is given), or `trace_actor_name_or_label="<name or label>"`
+(`add_foliage_instances`, `add_foliage_instance_transforms`) to trace one actor only. An unknown actor name fails the
+call and places nothing. When you know the heights already, pass `trace_to_surface=False` with full positions.
 
 ### Foliage Type Auto-Creation
 
@@ -81,6 +88,8 @@ If you get `instances_added=0` with `instances_rejected ≈ 4× requested`, ever
 | `clear_all_foliage()` to clear one landscape | `clear_all_foliage()` removes ALL foliage from the ENTIRE level — use `remove_foliage_in_radius()` for targeted removal |
 | Manually scattering foliage on a cloned landscape | If source uses LandscapeGrassType (procedural), just copy paint layers — foliage auto-generates. Check `list_foliage_types()`: if 0, foliage is procedural. |
 | Forgetting to check `instances_rejected` | Always check — tells you how many failed surface trace or layer filter |
+| `add_foliage_instances(..., trace_to_surface=True)` in a level with an invisible ceiling or blocking volume | add `trace_landscape_only=True` (or `trace_actor_name_or_label=`), or every instance stands on the blocker |
+| Calling `InstancedFoliageActor.add_instances` yourself for per-tree size / yaw | `add_foliage_instance_transforms(path, transforms)`: exact location, rotation and non-uniform scale per instance |
 | Expecting `list_foliage_types()` to shrink after `clear_all_foliage()` | Clearing removes **instances**, not type registrations — 0-instance entries remain listed. Filter on `ft.instance_count > 0` |
 | Editing foliage type properties | Use the loaded type’s native `get_editor_property` / `set_editor_property`; read and modify a whole struct for its members. |
 | Scattering "around the landscape at (0,0)" centered on (0,0) | Landscapes are corner-anchored: created at (0,0) the terrain spans +X/+Y only. Center the scatter on the landscape's actual center (`location + (resolution-1)*scale/2`) or most candidates miss the surface |
@@ -90,12 +99,12 @@ If you get `instances_added=0` with `instances_rejected ≈ 4× requested`, ever
 
 ## Return Types - EXACT Properties
 
-### FFoliageScatterResult (from scatter_foliage, scatter_foliage_rect, add_foliage_instances, scatter_foliage_on_layer)
+### FFoliageScatterResult (from scatter_foliage, scatter_foliage_rect, add_foliage_instances, add_foliage_instance_transforms, scatter_foliage_on_layer)
 
 | Property | Type | Description |
 |----------|------|-------------|
 | `success` | bool | Whether operation succeeded |
-| `instances_added` | int | Number of instances actually placed |
+| `instances_added` | int | Instances the foliage actor(s) actually gained (counted before and after) |
 | `instances_requested` | int | Number of instances requested |
 | `instances_rejected` | int | Number rejected (no surface, slope, layer weight) |
 | `error_message` | str | Error details if failed |
@@ -226,9 +235,31 @@ result = unreal.FoliageService.add_foliage_instances(
     max_scale=1.0,
     align_to_normal=True,
     random_yaw=True,
-    trace_to_surface=True
+    trace_to_surface=True,
+    trace_landscape_only=True     # ignore invisible ceilings / blocking volumes above the ground
 )
 ```
+
+### Exact Transforms (image-driven planting: size, height and yaw per tree)
+
+`add_foliage_instance_transforms` stores each transform as given: location, rotation and **non-uniform** scale. No
+random yaw, no scale range, no normal alignment, and the foliage type's own placement settings are not applied.
+`snap_to_surface=True` replaces only Z with the traced surface height (rotation and scale stay exact); combine it with
+`trace_landscape_only=True` so a ceiling or blocking volume cannot catch the trace.
+
+```python
+import unreal
+
+trees = [(1200.0, 3400.0, 35.0, 4.2, 9.5), (1850.0, 3010.0, 210.0, 3.1, 7.0)]   # x, y, yaw, crown scale, height scale
+transforms = [unreal.Transform(unreal.Vector(x, y, 0), unreal.Rotator(roll=0, pitch=0, yaw=yaw), unreal.Vector(c, c, h))
+              for x, y, yaw, c, h in trees]
+r = unreal.FoliageService.add_foliage_instance_transforms(
+    "/Game/Foliage/FT_Oak", transforms, snap_to_surface=True, trace_landscape_only=True)
+print(r.instances_added, r.instances_rejected, r.error_message)
+```
+
+Read them back with `get_foliage_in_radius(path, x, y, radius, max_results)`: `location`, `rotation` and `scale` come
+back as stored (a 1,000-instance round trip matched within 1e-3 cm and 1e-5 scale).
 
 ### Multi-Type Forest
 
@@ -272,6 +303,28 @@ query = unreal.FoliageService.get_foliage_in_radius(
 for inst in query.instances:
     print(f"  [{inst.instance_index}] at {inst.location}")
 ```
+
+### One-Screen Summary of a Foliage Type
+
+`foliage_summary(path)` answers "which mesh, which overrides, what cull distance, does it cast shadows, where does
+wind (WPO) stop, where do Nanite leaves go solid, how many instances" in one small result (about 0.5-0.8 KB), instead
+of reading every property of the type:
+
+```python
+f = unreal.FoliageService.foliage_summary("/Game/Foliage/FT_Oak")   # or the mesh path of a type in the level
+f.mesh, f.mesh_nanite, list(f.override_materials)                  # overrides as "index: path"
+f.cull_distance_min, f.cull_distance_max                             # cm, 0 = no culling
+f.cast_shadow, f.cast_dynamic_shadow, f.cast_static_shadow, f.cast_contact_shadow
+f.evaluate_world_position_offset, f.world_position_offset_disable_distance   # 0 = wind never switched off
+f.nanite_pixel_programmable_distance                                 # 0 = masked Nanite leaves never drawn solid
+f.mobility, f.instance_count                                         # instances in the editor level
+```
+
+Over MCP: `call_tool("VibeUE.FoliageService", "FoliageSummary", {"foliageTypeOrMeshPath": ...})`. It raises for a path
+that is neither a FoliageType nor a StaticMesh, and for a mesh with no foliage type in the level. The mesh itself:
+`AssetDiscoveryService.mesh_summary` (asset-management skill); a material instance's overrides:
+`MaterialNodeService.material_instance_overrides` (materials skill). Everything else on the type:
+`ObjectToolset.GetProperties` (below).
 
 ### Remove Foliage
 
@@ -327,6 +380,10 @@ if any(c.get_instance_count() > 0 for a in unreal.GameplayStatics.get_all_actors
     print("Instances exist in level")
 ```
 
+## Sub-docs
+
+- **`distance-breakage.md`** — far LODs losing leaves (material distance masks), wind stretching instances into columns, masked Nanite cards drawn solid.
+
 ## Sample scripts (run via `execute_python`)
 
 - **`scripts/scatter_foliage.txt`** — scatter foliage instances onto the surface.
@@ -335,4 +392,5 @@ if any(c.get_instance_count() > 0 for a in unreal.GameplayStatics.get_all_actors
 
 Open these with the paths below; UE rewrites them to absolute paths when it serves this skill.
 
+- [distance-breakage](distance-breakage.md) - Foliage breaking at distance: leaf distance masks, wind stretching instances, solid masked cards.
 - [scripts/scatter_foliage.txt](scripts/scatter_foliage.txt) - runnable sample

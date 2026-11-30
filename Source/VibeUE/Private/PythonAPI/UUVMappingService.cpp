@@ -1,6 +1,7 @@
 // Copyright Buckley Builds LLC 2026 All Rights Reserved.
 
 #include "PythonAPI/UUVMappingService.h"
+#include "Utils/VibeUEPIEGuard.h"
 #include "Utils/VibeUEToolError.h"
 
 #include "Engine/StaticMesh.h"
@@ -53,19 +54,19 @@ FUVMappingResult UUVMappingService::MakeSuccess(const FString& MeshPath, const F
 
 UStaticMesh* UUVMappingService::LoadStaticMeshAsset(const FString& MeshPath)
 {
-	UObject* Loaded = UEditorAssetLibrary::LoadAsset(MeshPath);
+	UObject* Loaded = VibeUE::LoadAssetAnyState(MeshPath);
 	return Cast<UStaticMesh>(Loaded);
 }
 
 USkeletalMesh* UUVMappingService::LoadSkeletalMeshAsset(const FString& MeshPath)
 {
-	UObject* Loaded = UEditorAssetLibrary::LoadAsset(MeshPath);
+	UObject* Loaded = VibeUE::LoadAssetAnyState(MeshPath);
 	return Cast<USkeletalMesh>(Loaded);
 }
 
 bool UUVMappingService::IsStaticMeshPath(const FString& MeshPath)
 {
-	UObject* Loaded = UEditorAssetLibrary::LoadAsset(MeshPath);
+	UObject* Loaded = VibeUE::LoadAssetAnyState(MeshPath);
 	return Loaded != nullptr && Loaded->IsA<UStaticMesh>();
 }
 
@@ -269,6 +270,7 @@ FUVMappingResult UUVMappingService::PackUVs(
 	int32 ChannelIndex,
 	float PaddingPercent)
 {
+	VIBEUE_REFUSE_ASSET_WRITE_DURING_PIE("UVMappingService.pack_u_vs");
 	UStaticMesh* StaticMesh = LoadStaticMeshAsset(MeshPath);
 	if (!StaticMesh) return MakeFailure(MeshPath, TEXT("StaticMesh not found"));
 
@@ -383,6 +385,7 @@ FUVMappingResult UUVMappingService::TransformUVsByNormal(
 	float RotationDegrees,
 	float OffsetU, float OffsetV)
 {
+	VIBEUE_REFUSE_ASSET_WRITE_DURING_PIE("UVMappingService.transform_u_vs_by_normal");
 	UStaticMesh* StaticMesh = LoadStaticMeshAsset(MeshPath);
 	if (!StaticMesh) return MakeFailure(MeshPath, TEXT("StaticMesh not found"));
 
@@ -462,6 +465,7 @@ FUVMappingResult UUVMappingService::TransformUVsByPolygonGroup(
 	float RotationDegrees,
 	float OffsetU, float OffsetV)
 {
+	VIBEUE_REFUSE_ASSET_WRITE_DURING_PIE("UVMappingService.transform_u_vs_by_polygon_group");
 	if (PolygonGroupName.IsEmpty())
 	{
 		return MakeFailure(MeshPath, TEXT("PolygonGroupName must not be empty"));
@@ -766,6 +770,7 @@ FUVMappingResult UUVMappingService::TransformUVIsland(
 	float RotationDegrees,
 	float OffsetU, float OffsetV)
 {
+	VIBEUE_REFUSE_ASSET_WRITE_DURING_PIE("UVMappingService.transform_uv_island");
 	UStaticMesh* StaticMesh = LoadStaticMeshAsset(MeshPath);
 	if (!StaticMesh) return MakeFailure(MeshPath, TEXT("StaticMesh not found"));
 

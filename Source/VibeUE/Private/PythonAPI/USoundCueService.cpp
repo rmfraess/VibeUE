@@ -1,6 +1,7 @@
 // Copyright Buckley Builds LLC 2026 All Rights Reserved.
 
 #include "PythonAPI/USoundCueService.h"
+#include "Utils/VibeUEPIEGuard.h"
 
 // SoundCue.h declares an override of the deprecated
 // Audio::ILegacyParameterTransmitter::GetReferencedObjects, which trips C4996
@@ -57,7 +58,7 @@ USoundCue* USoundCueService::LoadSoundCue(const FString& AssetPath)
 		return nullptr;
 	}
 
-	UObject* Loaded = UEditorAssetLibrary::LoadAsset(AssetPath);
+	UObject* Loaded = VibeUE::LoadAssetAnyState(AssetPath);
 	if (!Loaded)
 	{
 		UE_LOG(LogSoundCueService, Warning, TEXT("LoadSoundCue: failed to load '%s'"), *AssetPath);
@@ -81,7 +82,7 @@ USoundWave* USoundCueService::LoadSoundWave(const FString& AssetPath)
 		return nullptr;
 	}
 
-	UObject* Loaded = UEditorAssetLibrary::LoadAsset(AssetPath);
+	UObject* Loaded = VibeUE::LoadAssetAnyState(AssetPath);
 	if (!Loaded)
 	{
 		UE_LOG(LogSoundCueService, Warning, TEXT("LoadSoundWave: failed to load '%s'"), *AssetPath);
@@ -196,6 +197,7 @@ static void AddPinsAndCompile(USoundCue* SoundCue, USoundCueGraphNode* GraphNode
 
 bool USoundCueService::MoveNode(const FString& AssetPath, int32 NodeIndex, float PosX, float PosY)
 {
+	VIBEUE_REFUSE_ASSET_WRITE_DURING_PIE("SoundCueService.move_node");
 	USoundCue* SoundCue = LoadSoundCue(AssetPath);
 	if (!SoundCue) { return false; }
 

@@ -76,6 +76,10 @@ and do not keep level objects in variables across an `await` or a level change �
 JSON schema of every tool in a toolset (the most token-heavy thing here). Reach for a **skill** plus a narrow
 `search_symbols` / `get_symbol` instead.
 
+**No editor attached?** The same reference is on disk: `Plugins/VibeUE/docs/api/index.md`, one page per service
+(signature, description, return shape, MCP tool or Python only, demotions) plus `vibeue-module.md` for the
+`vibeue` helpers. `rg <name> Plugins/VibeUE/docs/api` instead of grepping the plugin's C++.
+
 ---
 
 ## 2. Tool roster — what's where
@@ -361,7 +365,10 @@ the PIE world: `unreal.SystemLibrary.execute_console_command(world, "r.VSync 0")
 ## 8. Build & launch
 
 When asked to rebuild / relaunch / test, use the project script — not manual `Build.bat`/editor commands:
-- `./Plugins/VibeUE/BuildAndLaunchGame.ps1` (stops the editor, builds, relaunches).
+- `./Plugins/VibeUE/BuildAndLaunchGame.ps1` (asks a running editor of the project to quit over MCP, builds, relaunches).
+  With unsaved packages it stops (exit 5) and lists them; `-Force` quits anyway and loses them.
+- `-NoLaunch` (`--no-launch`) is the compile check without an editor: it prints `BUILD-RESULT: status=...`
+  and `BUILD-ERROR:` lines. Every build holds the lease `Saved/VibeUE/Signals/build.json`; a second run waits for it.
 - `-StrictRebuild` for a full plugin recompile under warnings-as-errors; `-Clean` to wipe artifacts;
   `-SkipBuild` to relaunch only.
 - **`-Map /Game/Maps/YourMap`** — open a specific map. Without it the editor opens the project

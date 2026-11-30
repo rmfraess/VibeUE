@@ -26,16 +26,26 @@ and remapping through the existing engine Python API; no native service rebuild.
 > The old **`manage_asset` MCP tool is GONE.** VibeUE's `AssetDiscoveryService` was trimmed to only
 > the crash-safe delta the engine doesn't provide:
 >
-> **MCP tool still on `AssetDiscoveryService`:**
+> **MCP tools on `AssetDiscoveryService`:**
 >
 > | Tool | Why it survives |
 > |---|---|
+> | `mesh_summary(mesh_path)` | One small answer (about 0.5-1 KB) to "is it Nanite, how many triangles per LOD, which screen sizes, which slots, what collision": Epic's `StaticMeshToolset` needs one call per number and has nothing for Nanite settings or simple shapes. See "Static mesh summary" below |
 > | `reimport_asset(asset_path, new_source_path)` | Nothing in Epic's toolset surface reimports an asset |
 > Export assets with native `unreal.AssetToolsHelpers.get_asset_tools().export_assets`; the destination is a directory.
 >
 > **Python-only helpers** (still callable as `unreal.AssetDiscoveryService.*` from `execute_python`,
 > but no longer MCP tools, so don't look for them in `list_toolsets`):
+> `import_mesh_into_fresh_folder(src, dest_folder)` → result struct, and
 > `delete_asset_unattended(path, force)` → result struct.
+>
+> `import_mesh_into_fresh_folder` imports an FBX, OBJ, glTF or GLB into a `/Game` subfolder that must be
+> empty (on disk and in the asset registry; anything there is refused before the importer runs), with
+> replacement off, and saves only what it created. Read `success`, `main_asset`, `created_assets`
+> (every asset the import made, also on a failure), `external_materials` (existing project materials
+> Interchange bound to the mesh instead of creating new ones) and `error_message`. Epic's
+> `StaticMeshToolset` / `SkeletalMeshToolset` `ImportFile` with `bReplaceExisting` false also refuses to
+> overwrite, but checks only the main asset's name and does not report reused materials.
 >
 > **Everything else now belongs to the engine. Use these:**
 >
@@ -183,25 +193,25 @@ level. Non-Blueprint assets you never loaded (textures, meshes written by a fact
 ### 🔀 ALL open assets / ALL selections / open an asset — use Epic's `EditorAppToolset`
 
 VibeUE covers the **single/primary** queries above; the **list-all** and **open** operations live on
-Epic's native `EditorToolset.EditorAppToolset` (call via `call_tool`; returns `{"returnValue": [...]}`
-of package-path strings). These are NOT Python-bound — they only work through `call_tool`:
+Epic's native `EditorToolset.EditorAppToolset` (in a script, `await call_tool(...)` returns the list
+directly — no `returnValue` envelope — of object-path strings such as `/Game/BP/BP_X.BP_X`). These are
+NOT Python-bound — they only work through `call_tool`:
 
 | Need | Call |
 |---|---|
-| All assets open in editors | `call_tool("GetOpenAssets", "EditorToolset.EditorAppToolset")` |
-| All Content Browser selections | `call_tool("GetSelectedAssets", "EditorToolset.EditorAppToolset")` |
-| Open an asset in its editor | `call_tool("OpenEditorForAsset", "EditorToolset.EditorAppToolset", {"assetPath": "/Game/.../BP_X"})` |
+| All assets open in editors | `await call_tool("EditorToolset.EditorAppToolset.GetOpenAssets")` |
+| All Content Browser selections | `await call_tool("EditorToolset.EditorAppToolset.GetSelectedAssets")` |
+| Open an asset in its editor | `await call_tool("EditorToolset.EditorAppToolset.OpenEditorForAsset", assetPath="/Game/.../BP_X")` |
 
 ```python
 # "Show me all open Blueprints" = Epic GetOpenAssets + a type filter
-opens = call_tool("GetOpenAssets", "EditorToolset.EditorAppToolset")["returnValue"]
+opens = await call_tool("EditorToolset.EditorAppToolset.GetOpenAssets")
 bps = [p for p in opens if isinstance(unreal.load_asset(p), unreal.Blueprint)]
 
-# "Open the selected asset" = VibeUE primary-selection + Epic OpenEditorForAsset
-sel = vibeue.exec_tool("EditorToolset.EditorAppToolset", "GetSelectedAssets")
+# "Open the selected asset" = Epic GetSelectedAssets + OpenEditorForAsset
+sel = await call_tool("EditorToolset.EditorAppToolset.GetSelectedAssets")
 if sel:
-    call_tool("OpenEditorForAsset", "EditorToolset.EditorAppToolset",
-              {"assetPath": str(sel.package_name)})
+    await call_tool("EditorToolset.EditorAppToolset.OpenEditorForAsset", assetPath=sel[0])
 ```
 
 ### 🚨 Never list broad paths — a `/Game` listing can return 30,000+ assets
@@ -458,6 +468,23 @@ vibeue.exec_tool("EditorToolset.TextureToolset", "import_file", {"file": "C:/Tex
 # Export (project → file system)
 unreal.AssetToolsHelpers.get_asset_tools().export_assets(["/Game/Textures/T_Logo"], "C:/Exports")
 ```
+
+### Static mesh summary: `mesh_summary`
+
+```python
+s = unreal.AssetDiscoveryService.mesh_summary("/Game/Foliage/SM_Oak_A")
+s.bounds_min, s.bounds_max              # local box, cm (Approx Size = max - min)
+[(l.triangles, l.vertices, l.screen_size, l.sections) for l in s.lods]   # render LODs (a Nanite mesh: its fallback)
+s.auto_compute_lod_screen_size
+s.nanite, s.nanite_triangles, list(s.nanite_settings)   # settings that differ from defaults: "KeepPercentTriangles=0.500000"
+[(x.slot, x.material) for x in s.slots]
+s.collision_complexity, s.collision_profile, s.simple_collision    # "UseDefault", "BlockAll", "1 box, 3 convex"
+```
+
+Over MCP: `call_tool("VibeUE.AssetDiscoveryService", "MeshSummary", {"meshPath": "/Game/..."})`. Screen sizes are the
+render data's (the computed ones while auto compute is on), matching `StaticMeshToolset.GetLodThresholds`. It raises
+for a path that is not a StaticMesh. A foliage type's own settings: `FoliageService.foliage_summary` (foliage skill);
+a material instance's overrides: `MaterialNodeService.material_instance_overrides` (materials skill).
 
 ### Editor State & Content Browser (VibeUE)
 

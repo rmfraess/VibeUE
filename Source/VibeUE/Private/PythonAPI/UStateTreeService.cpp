@@ -1,6 +1,7 @@
 // Copyright Buckley Builds LLC 2026 All Rights Reserved.
 
 #include "PythonAPI/UStateTreeService.h"
+#include "Utils/VibeUEPIEGuard.h"
 
 #include "EditorAssetLibrary.h"
 #include "AssetRegistry/AssetRegistryModule.h"
@@ -70,7 +71,7 @@ static UStateTree* LoadStateTree(const FString& AssetPath)
 	}
 
 	// Fall back to loading from disk
-	UObject* Obj = UEditorAssetLibrary::LoadAsset(AssetPath);
+	UObject* Obj = VibeUE::LoadAssetAnyState(AssetPath);
 	return Cast<UStateTree>(Obj);
 }
 
@@ -830,7 +831,7 @@ static UClass* ResolveActorClassPath(const FString& ActorClassPath)
 		BlueprintAssetPath = BlueprintAssetPath.Left(DotIdx);
 	}
 
-	if (UObject* LoadedAsset = UEditorAssetLibrary::LoadAsset(BlueprintAssetPath))
+	if (UObject* LoadedAsset = VibeUE::LoadAssetAnyState(BlueprintAssetPath))
 	{
 		if (UBlueprint* Blueprint = Cast<UBlueprint>(LoadedAsset))
 		{
@@ -1036,7 +1037,7 @@ static UClass* TryResolveBlueprintTaskClassFromAssetPath(const FString& AssetPat
 		return nullptr;
 	}
 
-	if (UObject* LoadedAsset = UEditorAssetLibrary::LoadAsset(AssetPath))
+	if (UObject* LoadedAsset = VibeUE::LoadAssetAnyState(AssetPath))
 	{
 		if (UBlueprint* Blueprint = Cast<UBlueprint>(LoadedAsset))
 		{
@@ -1301,7 +1302,7 @@ static UClass* TryResolveBlueprintEvaluatorClassFromObjectPath(const FString& Ob
 static UClass* TryResolveBlueprintEvaluatorClassFromAssetPath(const FString& AssetPath, FString& OutError)
 {
 	if (AssetPath.IsEmpty()) { return nullptr; }
-	if (UObject* LoadedAsset = UEditorAssetLibrary::LoadAsset(AssetPath))
+	if (UObject* LoadedAsset = VibeUE::LoadAssetAnyState(AssetPath))
 	{
 		if (UBlueprint* Blueprint = Cast<UBlueprint>(LoadedAsset))
 		{
@@ -2431,6 +2432,7 @@ TArray<FString> UStateTreeService::GetAvailableEvaluatorTypes()
 bool UStateTreeService::SetStateThemeColor(const FString& AssetPath, const FString& StatePath,
 	const FString& ColorName, const FLinearColor& Color)
 {
+	VIBEUE_REFUSE_ASSET_WRITE_DURING_PIE("StateTreeService.set_state_theme_color");
 	if (ColorName.IsEmpty())
 	{
 		UE_LOG(LogStateTreeService, Warning, TEXT("SetStateThemeColor: ColorName is empty"));
@@ -2488,6 +2490,7 @@ bool UStateTreeService::SetStateThemeColor(const FString& AssetPath, const FStri
 
 bool UStateTreeService::RenameThemeColor(const FString& AssetPath, const FString& OldColorName, const FString& NewColorName)
 {
+	VIBEUE_REFUSE_ASSET_WRITE_DURING_PIE("StateTreeService.rename_theme_color");
 	if (OldColorName.IsEmpty() || NewColorName.IsEmpty())
 	{
 		UE_LOG(LogStateTreeService, Warning, TEXT("RenameThemeColor: OldColorName and NewColorName must not be empty"));
@@ -2593,6 +2596,7 @@ TArray<FStateTreeThemeColorInfo> UStateTreeService::GetThemeColors(const FString
 
 bool UStateTreeService::SetStateExpanded(const FString& AssetPath, const FString& StatePath, bool bExpanded)
 {
+	VIBEUE_REFUSE_ASSET_WRITE_DURING_PIE("StateTreeService.set_state_expanded");
 	UStateTree* StateTree = LoadStateTree(AssetPath);
 	if (!StateTree)
 	{
@@ -2696,6 +2700,7 @@ bool UStateTreeService::SelectState(const FString& AssetPath, const FString& Sta
 bool UStateTreeService::AddOrUpdateRootParameter(const FString& AssetPath, const FString& Name,
 	const FString& Type, const FString& DefaultValue)
 {
+	VIBEUE_REFUSE_ASSET_WRITE_DURING_PIE("StateTreeService.add_or_update_root_parameter");
 	if (Name.IsEmpty())
 	{
 		UE_LOG(LogStateTreeService, Warning, TEXT("AddOrUpdateRootParameter: Name is empty"));
@@ -2740,6 +2745,7 @@ bool UStateTreeService::AddOrUpdateRootParameter(const FString& AssetPath, const
 
 bool UStateTreeService::RemoveRootParameter(const FString& AssetPath, const FString& Name)
 {
+	VIBEUE_REFUSE_ASSET_WRITE_DURING_PIE("StateTreeService.remove_root_parameter");
 	if (Name.IsEmpty())
 	{
 		UE_LOG(LogStateTreeService, Warning, TEXT("RemoveRootParameter: Name is empty"));
@@ -2777,6 +2783,7 @@ bool UStateTreeService::RemoveRootParameter(const FString& AssetPath, const FStr
 
 bool UStateTreeService::RenameRootParameter(const FString& AssetPath, const FString& OldName, const FString& NewName)
 {
+	VIBEUE_REFUSE_ASSET_WRITE_DURING_PIE("StateTreeService.rename_root_parameter");
 	if (OldName.IsEmpty() || NewName.IsEmpty())
 	{
 		UE_LOG(LogStateTreeService, Warning, TEXT("RenameRootParameter: OldName and NewName must not be empty"));
@@ -2859,6 +2866,7 @@ namespace
 bool UStateTreeService::SetComponentParameterOverride(const FString& ActorNameOrLabel,
 	const FString& ParameterName, const FString& Value)
 {
+	VIBEUE_REFUSE_ASSET_WRITE_DURING_PIE("StateTreeService.set_component_parameter_override");
 	if (ParameterName.IsEmpty())
 	{
 		UE_LOG(LogStateTreeService, Warning, TEXT("SetComponentParameterOverride: ParameterName is empty"));
@@ -3001,6 +3009,7 @@ static FString ResolveConsiderationAlias(const FString& InName)
 
 bool UStateTreeService::MoveTransition(const FString& AssetPath, const FString& StatePath, int32 FromIndex, int32 ToIndex)
 {
+	VIBEUE_REFUSE_ASSET_WRITE_DURING_PIE("StateTreeService.move_transition");
 	UStateTree* StateTree = LoadStateTree(AssetPath);
 	if (!StateTree) { return false; }
 
@@ -3078,6 +3087,7 @@ TArray<FString> UStateTreeService::GetAvailableConditionTypes()
 bool UStateTreeService::AddTransitionCondition(const FString& AssetPath, const FString& StatePath,
 	int32 TransitionIndex, const FString& ConditionStructName)
 {
+	VIBEUE_REFUSE_ASSET_WRITE_DURING_PIE("StateTreeService.add_transition_condition");
 	UStateTree* StateTree = LoadStateTree(AssetPath);
 	if (!StateTree) { return false; }
 
