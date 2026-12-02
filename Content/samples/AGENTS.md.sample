@@ -370,7 +370,8 @@ When asked to rebuild / relaunch / test, use the project script — not manual `
 - `-NoLaunch` (`--no-launch`) is the compile check without an editor: it prints `BUILD-RESULT: status=...`
   and `BUILD-ERROR:` lines. Every build holds the lease `Saved/VibeUE/Signals/build.json`; a second run waits for it.
   It also waits for the project's commandlets (`UnrealEditor-Cmd -run=...`, e.g. a background index update) before
-  closing the editor; they are never closed (exit 8 after `-CommandletTimeoutSec`, nothing closed).
+  closing the editor, and again after it closed; they are never closed (exit 8 after `-CommandletTimeoutSec`:
+  nothing built; the editor was left running unless the commandlet started while it was closing).
 - `-StrictRebuild` for a full plugin recompile under warnings-as-errors; `-Clean` to wipe artifacts;
   `-SkipBuild` to relaunch only.
 - **`-Map /Game/Maps/YourMap`** — open a specific map. Without it the editor opens the project
