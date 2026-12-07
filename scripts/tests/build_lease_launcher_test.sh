@@ -129,8 +129,10 @@ sleep 4   # the fake UBT of the stopped script finishes on its own before the te
 
 # 10-12. commandlets (UnrealEditor-Cmd -run=...): needs pgrep (Linux, macOS; not Git Bash)
 if command -v pgrep >/dev/null 2>&1; then
-    # A fake commandlet: a process whose command line names a project, UnrealEditor-Cmd and -run=, alive $2 seconds.
-    start_fake_commandlet() { bash -c "sleep $2; :" UnrealEditor-Cmd "$1" -run=FakeCommandlet -unattended & fake_cl=$!; }
+    # A fake commandlet: a process whose executable is named UnrealEditor-Cmd (a copy of bash; the script only looks at
+    # UnrealEditor* executables) and whose arguments name a project and -run=, alive $2 seconds.
+    cp "$(command -v bash)" "$F/UnrealEditor-Cmd"
+    start_fake_commandlet() { "$F/UnrealEditor-Cmd" -c "sleep $2; :" UnrealEditor-Cmd "$1" -run=FakeCommandlet -unattended & fake_cl=$!; }
     stop_fake_commandlet() { pkill -P "$fake_cl" 2>/dev/null; kill "$fake_cl" 2>/dev/null; wait "$fake_cl" 2>/dev/null; }
 
     # 10. one of the project: not an editor to close (no MCP, no window: it used to be refused with exit 5 after the

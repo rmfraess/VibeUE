@@ -2372,7 +2372,7 @@ FString UAnimGraphService::BuildStateMachine(const FString& AnimBlueprintPath, c
 		}
 	}
 
-	FKismetEditorUtilities::CompileBlueprint(AnimBlueprint);
+	FKismetEditorUtilities::CompileBlueprint(AnimBlueprint, EBlueprintCompileOptions::SkipSave);
 
 	return MakeReport(Errors.Num() == 0);
 }

@@ -73,6 +73,7 @@ public class VibeUE : ModuleRules
 			new string[]
 			{
 				"UnrealEd",
+				"EngineSettings",         // UGameMapsSettings::GetGameModeForName (game mode aliases for StartPIEWithGameMode)
 				"EditorScriptingUtilities",
 				"EditorSubsystem",
 				"PythonScriptPlugin",   // For Python code execution

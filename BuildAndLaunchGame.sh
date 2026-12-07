@@ -543,6 +543,35 @@ close_editor() {
     return 0
 }
 
+# True when a process's argument string names this .uproject as a whole argument (or as the value of
+# -opt=PATH). The path is compared literally: it may hold regex or glob characters (. + ( ) [ * ?), and a
+# project whose path merely ends or begins with this one's (/backup/home/u/Game/Game.uproject,
+# .../Game.uproject.orig) or differs only where a regex '.' would match (My.Game vs My-Game) is not ours.
+names_this_project() {
+    local padded=" $1 " before after
+    for before in ' ' '=' '"' "'"; do
+        for after in ' ' '"' "'"; do
+            [[ "$padded" == *"$before$project_path$after"* ]] && return 0
+        done
+    done
+    return 1
+}
+
+# PIDs of this project's editors (UnrealEditor, UnrealEditor-Cmd, ...), one per line. Only processes whose
+# EXECUTABLE is UnrealEditor* are considered (Linux comm is the name cut to 15 characters, macOS comm is the
+# full path), so a shell, tail or IDE whose command line mentions the editor and the project is left alone.
+# Editors of other projects are never touched, like BuildAndLaunchGame.ps1.
+own_editor_pids() {
+    local pid comm args
+    while read -r pid comm; do
+        [[ -n "$pid" && -n "$comm" ]] || continue
+        [[ "${comm##*/}" == UnrealEditor* ]] || continue
+        args="$(ps -o args= -p "$pid" 2>/dev/null)" || continue
+        names_this_project "$args" && echo "$pid"
+    done < <(ps -Ao pid=,comm= 2>/dev/null)
+    return 0
+}
+
 # A commandlet, decided per argument the way the engine does (a switch starting with -run=, or a non-switch argument
 # ending in "Commandlet"): prints that argument ("-run=<Name>") and returns 0, else returns 1. Linux reads the real
 # argument list (/proc/<pid>/cmdline), so -run= inside another argument (-ExecCmds="a -run=b") is not a commandlet;
@@ -563,7 +592,7 @@ project_commandlets() {
     while IFS= read -r pid; do
         [[ -n "$pid" ]] || continue
         run="$(commandlet_run "$pid")" && echo "$pid $run"
-    done < <(pgrep -f "UnrealEditor.*$project_path" 2>/dev/null || true)
+    done < <(own_editor_pids)
     return 0
 }
 
@@ -592,7 +621,7 @@ wait_for_commandlets() {
 
 stop_editors() {
     local pids pid run
-    pids="$(pgrep -f "UnrealEditor.*$project_path" || true)"
+    pids="$(own_editor_pids)"
     [[ -z "$pids" ]] && return 0
     while IFS= read -r pid; do
         [[ -n "$pid" ]] || continue

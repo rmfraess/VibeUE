@@ -73,6 +73,11 @@ VibeUE **complements** them — it focuses on the domains and depth the engine d
   the blurred placeholders Fab serves for delisted listings), `PackSheet` shows what an installed pack
   holds, with its asset count by class and size on disk (a blank saved thumbnail is rendered again, not
   trusted), and `RefreshThumbnails` re-renders and saves the blank ones. See `Skills/fab-content/`.
+- **Asset moves, proven** -- `AssetDiscoveryService.MoveAssetsClean` moves or renames assets and reads the result
+  back: `rename_assets` returns True while leaving a redirector at the old path (an unloaded referencing map) or a
+  twin copy (an asset a live object held). It fixes up the redirectors the move caused, unloads the maps it loaded,
+  never saves an old package, and reports each pair as moved / redirector_left / twin_left / failed;
+  `CheckMovedAsset` re-checks a move later. See `Skills/asset-management/` "Moving assets".
 
 It deliberately **does not duplicate** the engine's general tools (basic asset/actor/blueprint/material
 CRUD, screenshots, logs, PIE) — agents use Unreal's native toolsets for those.
@@ -105,6 +110,10 @@ rather than a bottleneck — see `Skills/frame-rate/`.
   Clearing `bThrottleCPUWhenNotForeground` is not enough: `UEditorEngine::ShouldThrottleCPUUsage`
   falls through to `AreAllWindowsHidden()`, so a minimized editor throttles anyway. This is the one
   that matters for unattended runs.
+- **`EngineSettingsService.start_pie_with_game_mode(game_mode)`** (not a tool; Python only) — start
+  in-process PIE under a game mode override (an alias such as `"Coop"` or a class path), which
+  Epic's `StartPIE` cannot do; `vibeue.pie_session(game_mode=...)` wraps it. The way to run a map
+  whose own mode is single-player as a listen-server session in one editor. See the `pie-testing` skill.
 
 ```python
 import unreal
@@ -158,7 +167,7 @@ Epic's guide: **[Unreal MCP in the Unreal Editor](https://dev.epicgames.com/docu
 
 ```bash
 cd /path/to/YourProject/Plugins
-git clone https://github.com/kevinpbuckley/VibeUE.git
+git clone -b 5-9 https://github.com/kevinpbuckley/VibeUE.git
 ```
 Build with the project script:
 ```

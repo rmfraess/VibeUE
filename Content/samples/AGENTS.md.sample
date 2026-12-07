@@ -36,6 +36,13 @@ into the engine's `ToolsetRegistry` and are reachable through the MCP tools you 
   `GetReferencers`/`GetDependencies`/`Exists` *before* writing, never feed a search result straight
   into a mutation, and log as you go. Nothing resumes or rolls back a half-finished batch.
 
+### Geometry, physics and procedural placement
+
+Before wiring Blueprint or PCG nodes, state the measurable result, the input units and the coordinate
+space. Derive the relationship and work through one input with a known answer. For a difficult
+derivation, give Claude or Neon the same inputs, assumptions and target. Map the resulting operations
+to nodes and label any coefficients that depend on measurements in the current scene.
+
 ---
 
 ## 1. The efficient interaction model (read this first)
@@ -439,6 +446,8 @@ false until its first progress tick, so confirm in the Editor window or with the
   non-empty: a resident map makes the next level load FATAL the editor. It refuses (raises) instead.
   It refuses over unsaved changes too; pass `discard_temp=True` only to drop a never-saved `/Temp/` level
   you created yourself (an Untitled level can hold the user's work); a dirty real map is never discarded.
+  Create a level with `vibeue.safe_new_level(path)` (`template=` for a lit one), not a bare `new_level`:
+  that can return True with the new map left resident.
 - **`unreal.EditorLevelLibrary` is deprecated** — use `EditorActorSubsystem` (`get_all_level_actors()`
   + `isinstance` filtering; `get_all_level_actors_of_class` does not exist).
 
