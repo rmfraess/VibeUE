@@ -35,7 +35,7 @@ Also provides (agent helpers for PIE, async tools, and asset GC):
   open level is resident, or when the target does not exist. With discard_temp=True only, discards a
   dirty never-saved /Temp/ open level (LevelEditorUnsavedChangesPolicy.DISCARD), never a dirty real
   map. Returns load_level's bool.
-- safe_new_level(level_path, *, template=None, partitioned=False, discard_temp=True, recover=True) —
+- safe_new_level(level_path, *, template=None, partitioned=False, discard_temp=False, recover=True) —
   LevelEditorSubsystem.new_level / new_level_from_template behind the same kind of checks (no PIE, no
   resident map, no dirty real map, nothing at the path), then read back: when the engine left the editor
   on /Temp/Untitled_N with the new map resident (a Saved/Untitled_N.umap on disk turns its save into a
@@ -771,7 +771,7 @@ def _new_level_incomplete(state, why):
         state)
 
 
-def safe_new_level(level_path, *, template=None, partitioned=False, discard_temp=True, recover=True):
+def safe_new_level(level_path, *, template=None, partitioned=False, discard_temp=False, recover=True):
     """Create, save and open a new map, refusing what would lose work or crash, and proving the result.
 
     Uses LevelEditorSubsystem.new_level(level_path, partitioned), or new_level_from_template(level_path,
@@ -785,7 +785,8 @@ def safe_new_level(level_path, *, template=None, partitioned=False, discard_temp
         open world can then FATAL the editor. Unlike safe_load_level this does not defer to
         VibeUE.HostReleasesResidentMaps, because new_level does not go through the host's map load;
       - a real map has unsaved changes (new_level throws the open level away without asking), or the open
-        /Temp/ level has unsaved changes and discard_temp=False.
+        /Temp/ level has unsaved changes and discard_temp=False (the default: an Untitled level can hold the
+        user's work).
 
     Then it reads back the open level, the resident maps and the asset registry. The engine can return True
     and still leave the editor on /Temp/Untitled_N with the new map resident: its save becomes a Save-As
@@ -889,7 +890,7 @@ def safe_new_level(level_path, *, template=None, partitioned=False, discard_temp
     if state["level"] != target:
         if not state["on_disk"]:
             raise _new_level_incomplete(state, "no map was saved at the target")
-        policy, note = _unsaved_changes_policy(state["level"], True)
+        policy, note = _unsaved_changes_policy(state["level"], discard_temp or state["level"] != before)
         if policy is None:
             subsystem.load_level(target)
         else:
