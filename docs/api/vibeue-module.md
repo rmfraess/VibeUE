@@ -21,6 +21,8 @@ this page is rendered from the file itself. Back to the [API index](index.md).
 - [`release_globals`](#release_globals)
 - class [`LevelLoadRefused`](#levelloadrefused)
 - [`safe_load_level`](#safe_load_level)
+- class [`NewLevelIncomplete`](#newlevelincomplete)
+- [`safe_new_level`](#safe_new_level)
 - class [`JobRefused`](#jobrefused)
 - class [`Job`](#job)
 - [`start_job`](#start_job)
@@ -115,9 +117,14 @@ Also provides (agent helpers for PIE, async tools, and asset GC):
   open level is resident, or when the target does not exist. With discard_temp=True only, discards a
   dirty never-saved /Temp/ open level (LevelEditorUnsavedChangesPolicy.DISCARD), never a dirty real
   map. Returns load_level's bool.
+- safe_new_level(level_path, *, template=None, partitioned=False, discard_temp=True, recover=True) —
+  LevelEditorSubsystem.new_level / new_level_from_template behind the same kind of checks (no PIE, no
+  resident map, no dirty real map, nothing at the path), then read back: when the engine left the editor
+  on /Temp/Untitled_N with the new map resident (a Saved/Untitled_N.umap on disk turns its save into a
+  Save-As duplicate), it unloads the leftover and opens the new map, or raises NewLevelIncomplete.
 - start_job() / job_status() / jobs() / cancel_job() / wait_job() / job_progress() — run a coroutine
   beyond the call that starts it, on the editor's asyncio loop, and read its progress, result or error
-  from any later call (or Saved/VibeUE/Jobs/<key>.json). wait_idle() / editor_busy() — await no slow
+  from any later call (or the job's JSON file under Saved/VibeUE/Jobs). wait_idle() / editor_busy() — await no slow
   task, no modal, no shader jobs and no asset compiling. (#700)
 - editor_state() / recent_transactions() / preserve_editor() — the first call of a session: world, PIE,
   dirty and resident maps, selection, viewport camera, throttling and the undo history split into the
@@ -377,6 +384,68 @@ instead: this function never discards a dirty real map, and reload_packages() on
     vibeue.safe_load_level("/Game/Maps/RunMap_01")
 ```
 
+### NewLevelIncomplete
+
+```python
+class NewLevelIncomplete(RuntimeError)
+```
+
+```text
+safe_new_level() called new_level, but the editor did not end on the new map with nothing resident.
+
+.state is the read-back: {"created": False, "target", "level", "engine_result", "on_disk", "recovered",
+"released", "resident_maps", "stale_temp_maps", "notes"}. Load NO level while state["resident_maps"] is
+not empty: release them (unreal.EditorLoadingAndSavingUtils.unload_packages([unreal.find_package(path)])
+once no Python variable holds them) or relaunch the editor onto the target map.
+```
+
+#### NewLevelIncomplete.__init__
+
+```python
+def __init__(self, message, state=None)
+```
+
+### safe_new_level
+
+```python
+def safe_new_level(level_path, *, template=None, partitioned=False, discard_temp=True, recover=True)
+```
+
+```text
+Create, save and open a new map, refusing what would lose work or crash, and proving the result.
+
+Uses LevelEditorSubsystem.new_level(level_path, partitioned), or new_level_from_template(level_path,
+template) when template is given (e.g. "/Engine/Maps/Templates/Template_Default": floor, sky, light,
+player start). Raises LevelLoadRefused, creating and changing nothing, when:
+  - PIE is running;
+  - level_path is empty, not a long package path, or under /Temp/;
+  - an asset already exists at level_path (new_level never overwrites);
+  - template is given and the asset registry has no map there;
+  - any map is resident besides the open level (unreal.PythonTools.get_resident_maps()): destroying the
+    open world can then FATAL the editor. Unlike safe_load_level this does not defer to
+    VibeUE.HostReleasesResidentMaps, because new_level does not go through the host's map load;
+  - a real map has unsaved changes (new_level throws the open level away without asking), or the open
+    /Temp/ level has unsaved changes and discard_temp=False.
+
+Then it reads back the open level, the resident maps and the asset registry. The engine can return True
+and still leave the editor on /Temp/Untitled_N with the new map resident: its save becomes a Save-As
+duplicate when Saved/Untitled_N.umap exists on disk. With recover=True (default) it unloads the
+leftover maps (none has unsaved changes: that was refused above) and opens the new map with load_level
+(DISCARD for the scratch /Temp level). Returns
+
+    {"created": True, "target", "level": <the new map>, "engine_result", "on_disk": True,
+     "recovered": bool, "released": [packages unloaded], "resident_maps": [],
+     "stale_temp_maps": ["Untitled_2.umap", ...], "notes": [...]}
+
+and raises NewLevelIncomplete (its .state has the same keys) when the editor does not end on the new
+map with nothing resident, or at once with recover=False. Then load no level while
+.state["resident_maps"] is not empty; relaunch the editor onto the map if they cannot be released.
+
+    import vibeue
+    vibeue.safe_new_level("/Game/Maps/Test_01")
+    vibeue.safe_new_level("/Game/Maps/Test_02", template="/Engine/Maps/Templates/Template_Default")
+```
+
 ### JobRefused
 
 ```python
@@ -483,9 +552,11 @@ running, unless replace=True (the old one is cancelled first).
     # ... any later call:
     vibeue.job_status("rebuild-materials")   # {"status": "running", "progress": 0.4, ...}
 
-From a shell: `python scripts/vibeue_client.py job rebuild-materials`. job_status() also reads
-Saved/VibeUE/Jobs/<key>.json, so a job's last state is readable after an editor restart (it then
-reads "lost" if it was still running). The result is kept as a JSON-ready copy (objects as paths),
+From a shell: `python scripts/vibeue_client.py job rebuild-materials`. The job's state is also written
+to a JSON file of its own under Saved/VibeUE/Jobs, and job_status() reads it, so a job's last state is
+readable after an editor restart (it then reads "lost" if it was still running). The returned dict's
+"file" is that file's path: use it instead of building a name from the key, because the name ends in a
+digest of the exact key (so "bake pass" and "bake_pass" never share a record). The result is kept as a JSON-ready copy (objects as paths),
 so a finished job never pins Unreal objects. Inside the work, job_progress() / current_job() reach
 the job without a parameter. A job runs only while it awaits: give long loops an
 `await asyncio.sleep(0)` per step. Never time.sleep in a job.
@@ -521,8 +592,14 @@ def job_status(key: str, log_lines: int = 10) -> dict
 The state of a start_job() job: {"key", "status", "progress", "message", "result", "error",
 "started", "finished", "elapsed_s", "log", "file"}.
 
-A job this editor session does not know is read from Saved/VibeUE/Jobs/<key>.json; one that was still
-"running" there reads "lost" (the editor restarted while it ran). Unknown everywhere: status "unknown".
+A job this editor session does not know is read from its file under Saved/VibeUE/Jobs (the "file" that
+start_job() and this dict name); one that was still "running" there reads "lost" (the editor restarted
+while it ran). Unknown everywhere: status "unknown".
+
+A record is returned only when it names exactly this key. A file written before job files carried a
+digest (<key with other characters as "_">.json) is still read on that condition, so an older job stays
+readable; when such a file holds a different key that shared its name ("bake_pass" for "bake pass"),
+this key reads "unknown", not that job's result.
 ```
 
 ### jobs
@@ -1279,7 +1356,7 @@ everything start() changed, also after a start() that failed half-way.
 #### PieSession.__init__
 
 ```python
-def __init__(self, width: int = 1280, height: int = 720, hide_screen_messages: bool = True, *, position=(0, 0), play_mode: str = "PlayMode_InEditorFloating", warmup_s: float = 2.0, timeout_s: float = 30.0, clients: Optional[int] = None, net_mode: Optional[str] = None, stop_on_exit: bool = True)
+def __init__(self, width: int = 1280, height: int = 720, hide_screen_messages: bool = True, *, position=(0, 0), play_mode: str = "PlayMode_InEditorFloating", warmup_s: float = 2.0, timeout_s: float = 30.0, clients: Optional[int] = None, net_mode: Optional[str] = None, stop_on_exit: bool = True, game_mode: Optional[str] = None)
 ```
 
 #### PieSession.start
@@ -1305,7 +1382,7 @@ StopPIE (if this session started it), then put back messages, window size and se
 ### pie_session
 
 ```python
-def pie_session(width: int = 1280, height: int = 720, hide_screen_messages: bool = True, *, position=(0, 0), play_mode: str = "PlayMode_InEditorFloating", warmup_s: float = 2.0, timeout_s: float = 30.0, clients: Optional[int] = None, net_mode: Optional[str] = None, stop_on_exit: bool = True) -> PieSession
+def pie_session(width: int = 1280, height: int = 720, hide_screen_messages: bool = True, *, position=(0, 0), play_mode: str = "PlayMode_InEditorFloating", warmup_s: float = 2.0, timeout_s: float = 30.0, clients: Optional[int] = None, net_mode: Optional[str] = None, stop_on_exit: bool = True, game_mode: Optional[str] = None) -> PieSession
 ```
 
 ```text
@@ -1337,6 +1414,12 @@ When PIE ends, the engine itself writes the floating window's last size and posi
 LevelEditorPlaySettings CDO and saves EditorPerProjectUserSettings.ini (PlayLevel.cpp). The
 in-memory settings are put back after that, so the next PIE opens at the old size, but the ini
 file keeps this session's size until the editor next saves its play settings.
+
+game_mode runs the level under another game mode (an alias such as "Coop", or a Blueprint / class
+path): StartPIE is replaced by EngineSettingsService.start_pie_with_game_mode, the editor's own
+FRequestPlaySessionParams::GameModeOverride, in-process, in new windows (play_mode and warmup_s
+do not apply). The resolved class path is in the yielded dict's "game_mode". With clients=2,
+net_mode="ListenServer" this runs a map whose own mode is single-player as a co-op session.
 
 The whole block runs inside one execute_python call, so keep it short (a client times out after
 roughly a minute while the script keeps running). The yielded world and controller are dropped
@@ -1448,6 +1531,14 @@ a dummy viewport of that size) and, for each mode in `buffers`, Epic's SceneCapt
 writes <folder>/<name>_<mode>.png at the same size and camera (mode names as SceneCaptureToolset
 ListModes gives them: "BaseColor", "WorldNormal" / "Normal", "Roughness", "Metallic",
 "SceneDepth", ...). Returns the paths in that order.
+
+Every path is worked out before the first shot, and two captures that would share a file raise
+ValueError naming both and the path, with nothing captured: a pose named like another pose's buffer
+file ("ridge_BaseColor" beside "ridge" with buffers=("BaseColor",)), a buffer mode given twice, or
+names that become one file name ("a b" and "a_b"). File names are compared without regard to case on
+every platform, Linux included, so "Ridge" and "ridge" conflict everywhere and a set of names that
+works on one machine works on all. `buffers` is read once (a generator is fine) and every pose gets
+every mode; a bare string is refused (write buffers=("BaseColor",)).
 
 hide_ui hides the player's AHUD (bShowHUD) and the on-screen debug messages for the run. UMG is
 never in these images: HighResShot draws the scene and the HUD canvas, not Slate (use

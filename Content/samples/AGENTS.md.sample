@@ -17,6 +17,13 @@ never read or edit `.uasset` files from disk.
   error** (before a second guess), and **for cook, packaging and platform work**. It never touches the
   editor; the in-editor skills and tools do.
 
+## Geometry, physics and procedural placement
+
+Before wiring Blueprint or PCG nodes, state the measurable result, the input units and the coordinate
+space. Derive the relationship and work through one input with a known answer. For a difficult
+derivation, give Claude or Neon the same inputs, assumptions and target. Map the resulting operations
+to nodes and label any coefficients that depend on measurements in the current scene.
+
 ## The call contract
 
 **`call_tool`** (over MCP) takes the toolset's FULL name, the tool name and the tool's camelCase
@@ -108,7 +115,10 @@ error. A pack's deeper pages are linked files: open them with your file-reading 
   0 / 1 without launching. Every build holds the lease `Saved/VibeUE/Signals/build.json` (`status` running / succeeded /
   failed / refused / cancelled, `pid`, `startedUtc`, `result`, `errorsTail`): a second invocation waits for it (exit 7
   after `-LeaseTimeoutSec`) and reports that build's result when nothing changed since it started. Read the lease, do
-  not ask other agents whether they are building; the editor's health file carries it as `build`.
+  not ask other agents whether they are building; the editor's health file carries it as `build`. A build first waits
+  for this project's commandlets (`UnrealEditor-Cmd -run=...`, e.g. a background index update); they are never
+  closed (exit 8 after `-CommandletTimeoutSec`: nothing built; the editor was left running unless the commandlet
+  started while it was closing).
 - C++ work is not done until a real build succeeded: `unreal.WorkflowService.get_environment()` reports
   the engine version and source path, the toolchain and `lastBuild.status`. Call it before claiming
   engine source or a compiler is missing.
@@ -138,7 +148,8 @@ error. A pack's deeper pages are linked files: open them with your file-reading 
   and the next level load is fatal; `safe_load_level` refuses instead. It refuses over unsaved changes
   too; pass `discard_temp=True` only to drop a never-saved `/Temp/` level you created yourself (an Untitled
   level can hold the user's work); a dirty real map is never discarded. Never
-  `load_asset` a map to look at it.
+  `load_asset` a map to look at it. Create a level with `vibeue.safe_new_level(path)` (`template=` for a
+  lit one), not a bare `new_level`: that can return True with the new map left resident.
 - **PIE:** `async with vibeue.pie_session(1280, 720) as s:` sets up and restores everything;
   `await vibeue.capture_game(path)` saves a screenshot (UMG included) and returns the path. Drive a live UI
   with `SlateInspectorToolset.SlateInspectorToolset` (`Click`, `Drag`, `Type`); see `pie-testing`.
