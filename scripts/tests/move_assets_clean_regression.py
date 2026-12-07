@@ -143,6 +143,11 @@ async def run(call_tool):
         m_c, mi_c = _make_pair(src, "M_C", ref, "MI_C")
         mi_c_obj = unreal.load_object(None, "%s.MI_C" % mi_c)
         mi_c_obj.modify()
+        # The registry records the new reference a tick after the save; the guard (like the engine's rename) reads it.
+        for _ in range(100):
+            if mi_c in [str(x) for x in (_registry().get_referencers(m_c, unreal.AssetRegistryDependencyOptions()) or [])]:
+                break
+            await asyncio.sleep(0.05)
 
         def _dirty(pkg):
             return pkg in [p.get_name() for p in unreal.EditorLoadingAndSavingUtils.get_dirty_content_packages()]
