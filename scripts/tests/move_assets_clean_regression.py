@@ -138,6 +138,25 @@ async def run(call_tool):
         _check(results, "refusals moved nothing", unreal.EditorAssetLibrary.does_asset_exist(m_a)
                and not unreal.EditorAssetLibrary.does_asset_exist(dst + "/M_A_Moved"))
 
+        # --- A referencer with unsaved changes: the move would re-save it whole, so it is refused and nothing moves;
+        # once the referencer is saved the same move goes through.
+        m_c, mi_c = _make_pair(src, "M_C", ref, "MI_C")
+        mi_c_obj = unreal.load_object(None, "%s.MI_C" % mi_c)
+        mi_c_obj.modify()
+
+        def _dirty(pkg):
+            return pkg in [p.get_name() for p in unreal.EditorLoadingAndSavingUtils.get_dirty_content_packages()]
+        r = svc.move_assets_clean([m_c], [dst + "/M_C"])
+        _check(results, "dirty referencer refused, nothing moved",
+               r.error_code == "DIRTY_REFERENCERS" and mi_c in r.error_message and r.entries[0].status == "not_attempted"
+               and unreal.EditorAssetLibrary.does_asset_exist(m_c) and not unreal.EditorAssetLibrary.does_asset_exist(dst + "/M_C")
+               and _dirty(mi_c), r.error_message)
+        unreal.EditorAssetLibrary.save_loaded_asset(mi_c_obj, False)
+        mi_c_obj = None
+        r = svc.move_assets_clean([m_c], [dst + "/M_C"])
+        _check(results, "saved referencer: the same move goes through",
+               r.success and r.entries[0].status == "moved" and _parent_path(mi_c) == dst + "/M_C", [_entry(e) for e in r.entries])
+
         # --- A clean move with a referencer, and a folder destination that keeps the name.
         r = svc.move_assets_clean([m_a + ".M_A", m_b], [dst + "/M_A_Moved", dst + "/"])
         details = [_entry(e) for e in r.entries]

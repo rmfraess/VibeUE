@@ -501,6 +501,8 @@ public:
 	 *   1. refuses before touching anything when an argument is wrong (lengths differ, a source missing or already a
 	 *      redirector, a destination already taken or invalid, two pairs to one destination), during PIE, or while an
 	 *      editor transaction is open (ErrorCode TRANSACTION_OPEN);
+ *   1b. refuses (ErrorCode DIRTY_REFERENCERS) when a package that references a source has unsaved changes: steps 2
+ *      and 3 save every referencer whole, without a prompt, so those edits would be saved too;
 	 *   2. renames every pair in one IAssetTools::RenameAssets call, with editor prompts suppressed;
 	 *   3. fixes up every redirector the rename left at an old path (IAssetTools::FixupReferencersForScript: loads the
 	 *      referencers, maps included, re-saves them, deletes the redirector, unloads what it loaded);

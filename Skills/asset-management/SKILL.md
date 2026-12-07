@@ -79,6 +79,9 @@ print(r.success, r.engine_rename_returned, r.redirectors_fixed_up, r.redirectors
 - Every pair is checked first; one bad pair (missing source, a source that is already a redirector, a destination
   that exists on disk, in the registry or in memory, two pairs to one destination) refuses the whole call
   (`error_code` `REFUSED`, the bad entry `refused`, the rest `not_attempted`) and nothing moves. Refused during PIE.
+- Refused (`error_code` `DIRTY_REFERENCERS`, nothing moves) when a package that references a source has unsaved
+  changes: the move re-saves every referencer whole, so those edits would be saved too. The message names them; they
+  may be a person's work, so ask before saving or discarding them.
 - Then one `RenameAssets` call with prompts suppressed, then `FixupReferencersForScript` on the redirectors that
   move left (it loads the referencing maps, re-saves them, deletes the redirector and unloads the maps again).
 - Then each pair is read back from disk, the registry (after a rescan of any file still at the old path) and
