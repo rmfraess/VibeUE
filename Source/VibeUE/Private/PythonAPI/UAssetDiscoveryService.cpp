@@ -1385,6 +1385,47 @@ FVibeUEMoveAssetsResult UAssetDiscoveryService::MoveAssetsClean(const TArray<FSt
 		return Result;
 	}
 
+	// 1b. Refuse when a package the move would re-save has unsaved edits. The rename (unattended) and the redirector
+	// fix-up save every loaded referencer whole and without a prompt (FAssetRenameManager::SaveReferencingPackages,
+	// FAssetFixUpRedirectors: bCheckDirty = false), so a person's unsaved work in a referencing map or asset would be
+	// written to disk with the new path. Same referencer query as the engine's rename.
+	{
+		TSet<FString> SourceSet;
+		for (const FVibeUEAssetMoveEntry& Entry : Result.Entries)
+		{
+			SourceSet.Add(Entry.Source);
+		}
+		TArray<FString> DirtyReferencers;
+		for (const FString& Source : SourceSet)
+		{
+			TArray<FName> Referencers;
+			Registry.GetReferencers(FName(*Source), Referencers, UE::AssetRegistry::EDependencyCategory::Package,
+				UE::AssetRegistry::EDependencyQuery::NoRequirements);
+			for (const FName& Referencer : Referencers)
+			{
+				const FString ReferencerName = Referencer.ToString();
+				const UPackage* ReferencerPackage = SourceSet.Contains(ReferencerName) ? nullptr : FindPackage(nullptr, *ReferencerName);
+				if (ReferencerPackage && ReferencerPackage->IsDirty())
+				{
+					DirtyReferencers.AddUnique(ReferencerName);
+				}
+			}
+		}
+		if (DirtyReferencers.Num() > 0)
+		{
+			for (FVibeUEAssetMoveEntry& Entry : Result.Entries)
+			{
+				Entry.Status = TEXT("not_attempted");
+			}
+			Result.ErrorCode = TEXT("DIRTY_REFERENCERS");
+			Result.ErrorMessage = FString::Printf(
+				TEXT("Nothing was moved: the move re-saves the packages that reference it, and these have unsaved changes that would be ")
+				TEXT("saved with it: %s. Save or discard them (ask the user: they may be a person's work), then retry."),
+				*FString::Join(DirtyReferencers, TEXT(", ")));
+			return Result;
+		}
+	}
+
 	// 2. One rename call, no prompts.
 	{
 		TGuardValue<bool> Unattended(GIsRunningUnattendedScript, true);
