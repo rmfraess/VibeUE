@@ -16,14 +16,13 @@ tool, and its notes. In a live editor `get_symbol` / `search_symbols` show the s
 | Class | MCP toolset | Methods | Tools | Summary |
 |---|---|---|---|---|
 | [ActorService](ActorService.md) | `VibeUE.ActorService` | 3 | 3 | Actor Service - one capability the engine's toolsets and Python do not expose. |
-| [AnimGraphService](AnimGraphService.md) | `VibeUE.AnimGraphService` | 39 | 32 | Animation Graph service exposed directly to Python. |
+| [AnimGraphService](AnimGraphService.md) | `VibeUE.AnimGraphService` | 6 | 6 | Animation Blueprint checks that the engine's own tools do not give. |
 | [AnimMontageService](AnimMontageService.md) | `VibeUE.AnimMontageService` | 38 | 37 | Animation Montage service exposed directly to Python. |
 | [AnimSequenceService](AnimSequenceService.md) | `VibeUE.AnimSequenceService` | 39 | 39 | Animation Sequence service exposed directly to Python. |
 | [AssetDiscoveryService](AssetDiscoveryService.md) | `VibeUE.AssetDiscoveryService` | 7 | 4 | Asset Service - reimport, texture export, any-format import, and a dialog-free delete. |
 | [BehaviorTreeService](BehaviorTreeService.md) | `VibeUE.BehaviorTreeService` | 1 | 1 | Behavior Tree Service - one repair capability the engine does not provide. |
-| [BlackboardService](BlackboardService.md) | `VibeUE.BlackboardService` | 2 | 2 | Read and author Blackboard (UBlackboardData) assets. |
+| [BlackboardService](BlackboardService.md) | `VibeUE.BlackboardService` | 1 | 1 | One read on Blackboard (UBlackboardData) assets that the engine's tools do not give: which Behavior Tree nodes are bound to a key. |
 | [BlueprintService](BlueprintService.md) | `VibeUE.BlueprintService` | 18 | 18 | Blueprint Service - Timelines, macro graphs, a layout audit and an editor refresh. |
-| [CustomizableObjectService](CustomizableObjectService.md) | `VibeUE.CustomizableObjectService` | 14 | 14 | Read, author and compile Mutable Customizable Object graphs. |
 | [EngineSettingsService](EngineSettingsService.md) | none | 3 | 0 | Engine Settings Service - two Python-only PIE helpers. |
 | [EnvQueryService](EnvQueryService.md) | `VibeUE.EnvQueryService` | 2 | 2 | Environment Query Service - the two EQS capabilities the engine does not provide. |
 | [FabManifestService](FabManifestService.md) | `VibeUE.FabManifestService` | 1 | 1 | Reads the file list of an owned Fab pack without downloading it. |

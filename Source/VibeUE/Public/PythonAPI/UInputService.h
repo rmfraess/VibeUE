@@ -71,8 +71,8 @@ struct FInputCreateResult
  *
  * Use the engine for everything else:
  *  - pressing an action OR a raw key in a running session, for any duration: `InputToolset`
- *    (ApplyInput takes Entries -- each entry one Action or one Key, with its value -- and
- *    DurationSeconds; IsInputApplied reads back whether they are applied). This is what replaced
+ *    (ApplyInput takes one Request: Entries -- each entry one Action or one Key, with its value --,
+ *    DurationSeconds (0 = a one-tick tap) and an optional World; IsInputApplied takes the same Request and reads back whether they are applied). This is what replaced
  *    VibeUE's held-action and raw-key injection.
  *  - any property on an input asset: `EditorToolset.ObjectToolset` (GetProperties / SetProperties /
  *    ListProperties). An Input Action's info is GetProperties(instance=<action path>, properties=
@@ -83,12 +83,20 @@ struct FInputCreateResult
  *    {"assetType": "/Script/EnhancedInput.InputMappingContext", "maxResults": 0} for all of them
  *    -- maxResults is a field of the filter object, 0 = no limit / Exists / SaveAsset / ValidateAssets)
  *
+ * On the PIE side what is left is the one hold the engine cannot express: start_injection holds an
+ * action until stop_injection releases it, with other tool calls in between. A one-tick tap is
+ * ApplyInput with DurationSeconds 0 (inject_action, which queued the same tap, was removed for
+ * UE 5.9.0: ApplyInput also reports whether a handler ran).
+ *
  * Python Usage:
  *   import unreal
  *
  *   keys   = unreal.InputService.get_available_keys()
- *   # Create assets with unreal.AssetTools.create_asset, map keys with
- *   # unreal.InputMappingContext.map_key, and inject with InputToolset.ApplyInput.
+ *   result = unreal.InputService.create_action("IA_Jump", "/Game/Input", "Axis1D")
+ *   result = unreal.InputService.create_mapping_context("IMC_Default", "/Game/Input")
+ *   unreal.InputService.add_key_mapping("/Game/Input/IMC_Default", "/Game/Input/IA_Jump", "SpaceBar")
+ *   unreal.InputService.start_injection("/Game/Input/IA_MoveForward")   # in PIE; hold
+ *   unreal.InputService.stop_injection("/Game/Input/IA_MoveForward")    # release
  */
 UCLASS(BlueprintType)
 class VIBEUE_API UInputService : public UToolsetDefinition
@@ -288,10 +296,14 @@ public:
 		int32 MappingIndex,
 		int32 TriggerIndex);
 
+	// =================================================================
+	// PIE Input Injection (issue #550)
+	// =================================================================
+
 	/**
 	 * Start holding an action INDEFINITELY, until stop_injection releases it or PIE ends. No duration.
 	 *
-	 * This is the one input hold the engine cannot express. `InputToolset.ApplyInput` takes a
+	 * This is the one input hold the engine cannot express. An `InputToolset.ApplyInput` request carries a
 	 * DurationSeconds and returns an async result that completes only once the hold has ended, so the
 	 * hold and the agent's turn are the same span: you cannot hold an input and then do anything else
 	 * while it is held. Use ApplyInput for any hold of known length (it also presses several
@@ -304,9 +316,12 @@ public:
 	 *
 	 * @param ActionPath - Input Action asset path (/Game/Input/IA_MoveForward or full object path)
 	 * @param X,Y,Z - The held value; maps onto the action's value type (Boolean uses X != 0)
-	 * @param PieInstance - Which PIE world, as for inject_action; -1 = the first PIE world with a local player
+	 * @param PieInstance - Which PIE world (its PIE instance number); -1 = the first PIE world with a local
+	 *        player (lowest instance number: the listen server's window, or client 1 under a dedicated server)
 	 * @return JSON: {success, action, pie_instance (the instance used)} or
-	 *         {success:false, error_code, error_message}; same error codes as inject_action.
+	 *         {success:false, error_code, error_message}
+	 *         error_code: PIE_NOT_RUNNING, NO_PIE_INSTANCE, NO_LOCAL_PLAYER, NO_PLAYER_CONTROLLER (PIE start or a
+	 *         client's join is still in progress: retry on a later tick), NO_ENHANCED_INPUT, ACTION_NOT_FOUND
 	 *
 	 * Example:
 	 *   unreal.InputService.start_injection("/Game/Input/IA_MoveForward")   # walk
@@ -324,7 +339,7 @@ public:
 	 * and ends on its own DurationSeconds.
 	 *
 	 * @param ActionPath - Input Action asset path
-	 * @param PieInstance - Which PIE world, as for inject_action; -1 = the first PIE world with a local player
+	 * @param PieInstance - Which PIE world, as for start_injection; -1 = the first PIE world with a local player
 	 * @return JSON: {success, action, was_active, pie_instance (the instance used)} or
 	 *         {success:false, error_code, error_message}. was_active is false if nothing was held
 	 *         under that action, and once PIE has ended.

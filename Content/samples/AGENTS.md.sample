@@ -25,7 +25,7 @@ into the engine's `ToolsetRegistry` and are reachable through the MCP tools you 
   automation test, the async run/poll/cancel shape is `AutomationTestToolset.DiscoverTests` →
   `RunTests` → `GetTestStatus` → `GetTestResults` / `StopTests`. For an ad-hoc runtime check, compose
   the loop yourself (`EditorAppToolset` for PIE, `InputToolset.ApplyInput` for input,
-  `ConsoleToolset.LogsToolset.GetLogEntries` for logs, `SceneCaptureToolset.CaptureGameViewport` for
+  `Engine.LogSubsystem.GetLogEntries` for logs, `SceneCaptureToolset.CaptureGameViewport` for
   evidence, your own asserts in `execute_python`) — see the `pie-testing` skill.
 - **Bulk maintenance is gone** (`run_bulk_maintenance`, and the `bulk-maintenance` skill with it).
   The operations are engine-native — `BlueprintToolset.AddInterface` / `RemoveInterface` /
@@ -161,7 +161,7 @@ exposed as Python methods — `unreal.EditorAppToolset.get_selected_assets()` fa
 ```python
 selected = await call_tool("EditorToolset.EditorAppToolset.GetSelectedAssets")
 await call_tool("BlueprintToolsets.BlueprintToolset.AddVariable",
-                blueprint={"refPath": "/Game/Blueprints/BP_Enemy.BP_Enemy"}, name="Health", typeName="float")
+                blueprint={"refPath": "/Game/Blueprints/BP_Enemy.BP_Enemy"}, variableName="Health", typeName="float")
 ```
 **Never call `unreal.ToolsetRegistry.execute_tool(...)` in an `execute_python` script** — the runner
 rejects the whole script before it runs, because that call returns an async result nothing awaits.
@@ -188,8 +188,7 @@ across two calls), so prefer `await call_tool(...)` whenever you are in `execute
 - **PIE**: `EditorToolset.EditorAppToolset.StartPIE` / `StopPIE` / `IsPIERunning` — via
   `await call_tool(...)` (or `vibeue.exec_tool`, where bare `StartPIE` works without the full
   options shape).
-- **Logs**: `ConsoleToolset.LogsToolset.GetLogEntries` (LogsToolset moved into ConsoleToolset in
-  5.9) — via `await call_tool(...)` (or read the `.log` file).
+- **Logs**: `Engine.LogSubsystem.GetLogEntries` — via `await call_tool(...)` (or read the `.log` file).
 - **DataTables / DataAssets / user enums & structs**: Epic's `DataTableToolset` /
   `UserDefinedEnumToolset` / `UserDefinedStructToolset` / `ObjectToolset` (via `await call_tool(...)`).
   VibeUE no longer ships an enum/struct service - 5.9 covers it.
@@ -254,7 +253,7 @@ tl = unreal.BlueprintService.get_timelines("/Game/MyBP")
 factory = unreal.BlueprintFactory(); factory.set_editor_property("ParentClass", unreal.Actor)
 bp = unreal.AssetToolsHelpers.get_asset_tools().create_asset("BP_Enemy", "/Game/Blueprints", unreal.Blueprint, factory)
 ref = {"refPath": bp.get_path_name()}                       # refPath = full object path
-await call_tool("BlueprintToolsets.BlueprintToolset.AddVariable", blueprint=ref, name="Health", typeName="float")
+await call_tool("BlueprintToolsets.BlueprintToolset.AddVariable", blueprint=ref, variableName="Health", typeName="float")
 await call_tool("BlueprintToolsets.BlueprintToolset.CompileBlueprint", blueprint=ref)
 {"created": ref["refPath"],
  "variables": await call_tool("BlueprintToolsets.BlueprintToolset.ListVariables", blueprint=ref)}
@@ -321,9 +320,9 @@ CPU-bound frame:
 # RUN FIRST: game/render/GPU ms. Epic's, via call_tool — judge the bound yourself from the numbers.
 call_tool PerfToolset.StatsToolset.GetFrameTimings
 # Trace control is console commands now (start_trace / stop_trace are gone):
-call_tool ConsoleToolset.RunConsoleCommand {"command": "Trace.Start cpu,gpu,frame"}
+call_tool Engine.ConsoleSubsystem.RunConsoleCommand {"command": "Trace.Start cpu,gpu,frame"}
 # … reproduce the workload (ideally under PIE / standalone) …
-call_tool ConsoleToolset.RunConsoleCommand {"command": "Trace.Stop"}
+call_tool Engine.ConsoleSubsystem.RunConsoleCommand {"command": "Trace.Stop"}
 ```
 ```python
 import unreal
