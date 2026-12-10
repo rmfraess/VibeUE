@@ -90,11 +90,6 @@
 			"Optional": true
 		},
 		{
-			"Name": "ConsoleToolset",
-			"Enabled": true,
-			"Optional": true
-		},
-		{
 			"Name": "ConfigSettingsToolset",
 			"Enabled": true,
 			"Optional": true
@@ -130,11 +125,6 @@
 			"Optional": true
 		},
 		{
-			"Name": "WidgetAnimationToolset",
-			"Enabled": true,
-			"Optional": true
-		},
-		{
 			"Name": "SlateInspectorToolset",
 			"Enabled": true,
 			"Optional": true
@@ -166,6 +156,11 @@
 		},
 		{
 			"Name": "GASToolsets",
+			"Enabled": true,
+			"Optional": true
+		},
+		{
+			"Name": "AnimBlueprintToolset",
 			"Enabled": true,
 			"Optional": true
 		}
