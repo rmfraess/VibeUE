@@ -217,7 +217,7 @@ Each struct field is read-only data already populated; just read it.
 
 **`SectionLink`** (from `get_all_section_links`): `from_section`, `to_section`, `is_loop`.
 
-> Tip: when unsure, call `get_symbol('unreal.MontageSectionInfo, unreal.SectionLink')`
+> Tip: when unsure, call `get_symbol` once each with `name="MontageSectionInfo"` and `"SectionLink"` (bare names, no `unreal.` prefix)
 > — the `Editor Properties` block lists every valid field name. Cheaper than a crash-and-retry loop.
 
 ## Key Workflows

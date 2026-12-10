@@ -16,7 +16,7 @@ the gotchas — read those first. For native binding workflows, see `api-binding
 | VibeUE survivors | — | `unreal.StateTreeService.<snake_case>()` in `execute_python` | `move_transition` |
 
 There is no `unreal.StateTreeToolset`. The tool names here are verified; **parameter names come from
-`describe_toolset`**, never from guesswork. `SKILL.md` has the rule for deriving any other toolset's
+`describe_toolsets` (`include_schemas: true`)**, never from guesswork. `SKILL.md` has the rule for deriving any other toolset's
 registered name (C++ `<Module>.<ClassName>`, Python `<package>.<module>.<ClassName>`).
 
 # Part 1 — VibeUE surviving tools
@@ -139,7 +139,7 @@ Use native `unreal.StateTreeEditorData.resolve_binding_path` and `set_binding` w
 # Part 2 — Epic's `StateTreeToolset` (`call_tool`, snake_case)
 
 `toolset_name="state_tree_toolset.state_tree.StateTreeToolset"`. Enable the **StateTreeToolset**
-plugin if `list_toolsets` does not show it. Run `describe_toolset` before relying on an exact
+plugin if `list_toolsets` does not show it. Run `describe_toolsets` (`include_schemas: true`) before relying on an exact
 parameter list — what follows are the verified tool *names*, grouped by job.
 
 | Job | Tools |

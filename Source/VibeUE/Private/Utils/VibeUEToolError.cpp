@@ -4,6 +4,7 @@
 
 #include "Kismet/KismetSystemLibrary.h"
 #include "Misc/OutputDeviceRedirector.h"
+#include "Misc/ScopeLock.h"
 #include "UObject/Stack.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogVibeUEToolError, Log, All);

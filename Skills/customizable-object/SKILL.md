@@ -33,7 +33,7 @@ keywords:
 One service, reachable from Python (`unreal.CustomizableObjectService.*`) and as AICallable tools.
 It edits the Customizable Object's **editor graph** (the node graph you see in the CO editor) and
 compiles it. Discover exact signatures with
-`get_symbol('unreal.CustomizableObjectService')`.
+`get_symbol(name="CustomizableObjectService")`.
 
 - **Is Mutable on?** `await call_tool("PluginToolset.PluginToolset.IsEnabled", pluginName="Mutable")`
   (or `hasattr(unreal, "CustomizableObject")`). In UE 5.8 it normally is (the default-enabled
