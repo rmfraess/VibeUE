@@ -148,7 +148,7 @@ async def _checks(results, out_dir, location, rotation, shaded, sunlit):
     results["details"]["r.DynamicGlobalIlluminationMethod"] = unreal.SystemLibrary.get_console_variable_int_value(
         "r.DynamicGlobalIlluminationMethod")
     actors_before = _capture_actors(world)
-    dirty_before = sorted(str(p) for p in unreal.PythonTools.get_dirty_packages())
+    dirty_before = sorted(vibeue.dirty_snapshot())
 
     def png(name):
         return os.path.join(out_dir, name + ".png")
@@ -192,7 +192,7 @@ async def _checks(results, out_dir, location, rotation, shaded, sunlit):
 
     _check(results, "no capture actor is left behind", _capture_actors(world) == actors_before,
            (actors_before, _capture_actors(world)))
-    dirty_after = sorted(str(p) for p in unreal.PythonTools.get_dirty_packages())
+    dirty_after = sorted(vibeue.dirty_snapshot())
     _check(results, "the captures dirty no package", dirty_after == dirty_before,
            [p for p in dirty_after if p not in dirty_before])
 

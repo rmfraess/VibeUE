@@ -51,7 +51,7 @@ def run():
     results = {"passed": [], "failed": [], "details": {}}
     world = unreal.get_editor_subsystem(unreal.UnrealEditorSubsystem).get_editor_world()
     actors = unreal.get_editor_subsystem(unreal.EditorActorSubsystem)
-    dirty_before = sorted(str(p) for p in unreal.PythonTools.get_dirty_packages())
+    dirty_before = sorted(vibeue.dirty_snapshot())
     count_before = len(unreal.GameplayStatics.get_all_actors_of_class(world, unreal.StaticMeshActor))
 
     cube = actors.spawn_actor_from_class(unreal.StaticMeshActor, CENTRE, unreal.Rotator(), True)   # transient
@@ -117,6 +117,6 @@ def run():
 
     _check(results, "the cube is gone", count_before,
            len(unreal.GameplayStatics.get_all_actors_of_class(world, unreal.StaticMeshActor)))
-    dirty_after = sorted(str(p) for p in unreal.PythonTools.get_dirty_packages())
+    dirty_after = sorted(vibeue.dirty_snapshot())
     _check(results, "no package is newly dirty", [], [p for p in dirty_after if p not in dirty_before])
     return results
