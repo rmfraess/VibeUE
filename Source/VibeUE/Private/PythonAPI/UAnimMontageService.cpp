@@ -358,6 +358,14 @@ bool UAnimMontageService::RemoveSection(const FString& MontagePath, const FStrin
 		if (Montage->CompositeSections[i].SectionName == SectionFName)
 		{
 			Montage->CompositeSections.RemoveAt(i);
+			// Unlink the sections that led to it, as the montage editor does (SAnimMontagePanel::RemoveSection)
+			for (FCompositeSection& Other : Montage->CompositeSections)
+			{
+				if (Other.NextSectionName == SectionFName)
+				{
+					Other.NextSectionName = NAME_None;
+				}
+			}
 			MarkMontageModified(Montage);
 			return true;
 		}
@@ -793,7 +801,9 @@ bool UAnimMontageService::SetSegmentLoopCount(
 	if (!ValidateSegmentIndex(Montage, TrackIndex, SegmentIndex)) return false;
 
 	Montage->Modify();
-	Montage->SlotAnimTracks[TrackIndex].AnimTrack.AnimSegments[SegmentIndex].LoopingCount = FMath::Max(0, LoopCount);
+	// LoopingCount is how many times the segment plays: its length is LoopingCount x the clip, so 0
+	// would collapse the segment (and the montage) to zero length. 0 and 1 both mean play once.
+	Montage->SlotAnimTracks[TrackIndex].AnimTrack.AnimSegments[SegmentIndex].LoopingCount = FMath::Max(1, LoopCount);
 	MarkMontageModified(Montage);
 
 	return true;
@@ -820,6 +830,21 @@ bool UAnimMontageService::RemoveNotify(const FString& MontagePath, int32 NotifyI
 	return true;
 }
 
+/**
+ * Move a notify's start to NewTime. Link() moves only the start: a notify state's EndLink keeps its
+ * old time, so its duration would change (and go negative when moved past its end). Keep the duration,
+ * as FAnimNotifyEvent::SetTime does.
+ */
+static void RelinkNotifyKeepingDuration(UAnimMontage* Montage, FAnimNotifyEvent& Notify, float NewTime)
+{
+	const float Duration = Notify.GetDuration();
+	Notify.Link(Montage, NewTime);
+	if (Notify.NotifyStateClass)
+	{
+		Notify.SetDuration(Duration);
+	}
+}
+
 bool UAnimMontageService::SetNotifyTriggerTime(
 	const FString& MontagePath,
 	int32 NotifyIndex,
@@ -834,7 +859,7 @@ bool UAnimMontageService::SetNotifyTriggerTime(
 	if (NewTime < 0.0f || NewTime > Montage->GetPlayLength()) return false;
 
 	Montage->Modify();
-	Montage->Notifies[NotifyIndex].Link(Montage, NewTime);
+	RelinkNotifyKeepingDuration(Montage, Montage->Notifies[NotifyIndex], NewTime);
 	MarkMontageModified(Montage);
 
 	return true;
@@ -869,7 +894,7 @@ bool UAnimMontageService::SetNotifyLinkToSection(
 			break;
 		}
 	}
-	Montage->Notifies[NotifyIndex].Link(Montage, SectionTime);
+	RelinkNotifyKeepingDuration(Montage, Montage->Notifies[NotifyIndex], SectionTime);
 	MarkMontageModified(Montage);
 
 	return true;

@@ -202,7 +202,7 @@ struct FAnimSegmentInfo
 	UPROPERTY(BlueprintReadWrite, Category = "Animation")
 	float AnimEndPos = 0.0f;
 
-	/** Number of loops (0 = use full length) */
+	/** How many times the segment plays (1 = once) */
 	UPROPERTY(BlueprintReadWrite, Category = "Animation")
 	int32 LoopCount = 0;
 
@@ -604,7 +604,7 @@ public:
 	 * @param MontagePath - Path to montage
 	 * @param TrackIndex - Index of the slot track
 	 * @param SegmentIndex - Index of the segment
-	 * @param LoopCount - Number of loops (0 = play once, no loop)
+	 * @param LoopCount - How many times the segment plays (1 = play once, no loop; 0 is taken as 1)
 	 * @return True if successful
 	 */
 	UFUNCTION(BlueprintCallable, meta = (AICallable, AIAccessMode = "Write"), Category = "VibeUE|Animation|Montage|Segments")

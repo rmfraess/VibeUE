@@ -270,7 +270,8 @@ await call_tool("BlueprintToolsets.BlueprintToolset.CompileBlueprint", blueprint
 **`terrain_data`** — when the user wants terrain from a **real-world location**:
 - `preview_elevation` → use the suggested `base_level`/`height_scale` → `generate_heightmap`
   (`resolution` MUST match the landscape) → import via `unreal.LandscapeService` → `get_water_features`
-  for rivers/lakes.
+  for rivers/lakes. Roads and rivers arrive in pieces: pass `join_paths=true` on `get_map_features` or
+  `get_water_features` for ordered paths in a second file.
 
 **The real-world-terrain chain:** `deep_research(geocode "Mount Fuji")` → `terrain_data(generate_heightmap, lng/lat)`
 → `LandscapeService` import → `terrain_data(get_water_features)` → landscape splines. Load the
@@ -373,6 +374,8 @@ the PIE world: `unreal.SystemLibrary.execute_console_command(world, "r.VSync 0")
 When asked to rebuild / relaunch / test, use the project script — not manual `Build.bat`/editor commands:
 - `./Plugins/VibeUE/BuildAndLaunchGame.ps1` (asks a running editor of the project to quit over MCP, builds, relaunches).
   With unsaved packages it stops (exit 5) and lists them; `-Force` quits anyway and loses them.
+  An editor already shutting down (no MCP answer, no window) gets `-QuitTimeoutSec` to exit. If the
+  script still refuses, wait for that PID to exit and run it again; do not kill it or pass `-Force`.
 - `-NoLaunch` (`--no-launch`) is the compile check without an editor: it prints `BUILD-RESULT: status=...`
   and `BUILD-ERROR:` lines. Every build holds the lease `Saved/VibeUE/Signals/build.json`; a second run waits for it.
   It also waits for the project's commandlets (`UnrealEditor-Cmd -run=...`, e.g. a background index update) before
@@ -445,6 +448,9 @@ false until its first progress tick, so confirm in the Editor window or with the
   non-empty: a resident map makes the next level load FATAL the editor. It refuses (raises) instead.
   It refuses over unsaved changes too; pass `discard_temp=True` only to drop a never-saved `/Temp/` level
   you created yourself (an Untitled level can hold the user's work); a dirty real map is never discarded.
+  Never `load_asset` a map or read a soft reference to a map with `get_editor_property` (Python loads
+  the World). Use `unreal.AssetDiscoveryService.list_soft_references` / `replace_soft_references`
+  to work with paths instead (`asset-management`).
   Create a level with `vibeue.safe_new_level(path)` (`template=` for a lit one), not a bare `new_level`:
   that can return True with the new map left resident.
 - **`unreal.EditorLevelLibrary` is deprecated** — use `EditorActorSubsystem` (`get_all_level_actors()`
