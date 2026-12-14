@@ -3,6 +3,8 @@
 #include "PythonAPI/UAnimSequenceService.h"
 #include "Utils/VibeUEPIEGuard.h"
 #include "Utils/VibeUEToolError.h"
+#include "Utils/VibeUEAnimPreview.h"
+#include "AnimPreviewInstance.h"
 #include "PythonAPI/USkeletonService.h"
 
 #include "Animation/AnimSequence.h"
@@ -1199,6 +1201,87 @@ bool UAnimSequenceService::GetCompressionInfo(
 		OutInfo.CompressionScheme = AnimSeq->BoneCompressionSettings->GetName();
 	}
 
+	return true;
+}
+
+// ============================================================================
+// EDITOR NAVIGATION
+// ============================================================================
+
+bool UAnimSequenceService::SetPreviewTime(const FString& AnimPath, float Time)
+{
+	// Note: This would require access to the animation editor's viewport
+	// Currently just validates the path and time
+	UAnimSequence* AnimSeq = LoadAnimSequence(AnimPath);
+	if (!AnimSeq)
+	{
+		return false;
+	}
+
+	if (Time < 0.0f || Time > AnimSeq->GetPlayLength())
+	{
+		UE_LOG(LogTemp, Warning, TEXT("UAnimSequenceService::SetPreviewTime: Time out of range: %f"), Time);
+		return false;
+	}
+
+	FString Error;
+	UAnimPreviewInstance* Preview = VibeUE::AnimPreview::FindPreviewInstance(AnimSeq, /*bOpenEditor=*/true, Error);
+	if (!Preview)
+	{
+		UE_LOG(LogTemp, Warning, TEXT("UAnimSequenceService::SetPreviewTime: %s"), *Error);
+		return false;
+	}
+
+	// Pause first so the pose stays at Time: a scrub, like dragging the editor's timeline.
+	Preview->SetPlaying(false);
+	Preview->SetPosition(Time, /*bFireNotifies=*/false);
+	return true;
+}
+
+bool UAnimSequenceService::PlayPreview(const FString& AnimPath, bool bLoop)
+{
+	UAnimSequence* AnimSeq = LoadAnimSequence(AnimPath);
+	if (!AnimSeq)
+	{
+		return false;
+	}
+
+	FString Error;
+	UAnimPreviewInstance* Preview = VibeUE::AnimPreview::FindPreviewInstance(AnimSeq, /*bOpenEditor=*/true, Error);
+	if (!Preview)
+	{
+		UE_LOG(LogTemp, Warning, TEXT("UAnimSequenceService::PlayPreview: %s"), *Error);
+		return false;
+	}
+
+	Preview->SetLooping(bLoop);
+	// A non-looping preview parked at its end would stop again on the next tick: start it over instead.
+	if (!bLoop && Preview->GetCurrentTime() >= Preview->GetLength())
+	{
+		Preview->SetPosition(0.0f, /*bFireNotifies=*/false);
+	}
+	Preview->SetPlaying(true);
+	return true;
+}
+
+bool UAnimSequenceService::StopPreview(const FString& AnimPath)
+{
+	UAnimSequence* AnimSeq = LoadAnimSequence(AnimPath);
+	if (!AnimSeq)
+	{
+		return false;
+	}
+
+	// Stopping never opens an editor: with none showing the asset, nothing is playing it.
+	FString Error;
+	UAnimPreviewInstance* Preview = VibeUE::AnimPreview::FindPreviewInstance(AnimSeq, /*bOpenEditor=*/false, Error);
+	if (!Preview)
+	{
+		UE_LOG(LogTemp, Log, TEXT("UAnimSequenceService::StopPreview: %s, so no preview of it is playing"), *Error);
+		return true;
+	}
+
+	Preview->SetPlaying(false);
 	return true;
 }
 

@@ -182,6 +182,11 @@ m = unreal.load_asset(montage_path)
 aes = unreal.get_editor_subsystem(unreal.AssetEditorSubsystem)
 aes.close_all_editors_for_asset(m)
 aes.open_editor_for_assets([m])
+
+# Drive the montage editor's preview (each opens the editor when none shows the montage; False on a bad section/time)
+AnimMontageService.jump_to_section(montage_path, section_name) -> bool  # move there and pause
+AnimMontageService.set_preview_time(montage_path, time) -> bool         # scrub and pause
+AnimMontageService.play_preview(montage_path, start_section="") -> bool # the editor's Play, from a section
 ```
 
 > ⚠️ **CRASH WARNING — never structurally edit a montage while its editor is open.**
