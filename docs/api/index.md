@@ -17,8 +17,8 @@ tool, and its notes. In a live editor `get_symbol` / `search_symbols` show the s
 |---|---|---|---|---|
 | [ActorService](ActorService.md) | `VibeUE.ActorService` | 3 | 3 | Actor Service - one capability the engine's toolsets and Python do not expose. |
 | [AnimGraphService](AnimGraphService.md) | `VibeUE.AnimGraphService` | 6 | 6 | Animation Blueprint checks that the engine's own tools do not give. |
-| [AnimMontageService](AnimMontageService.md) | `VibeUE.AnimMontageService` | 38 | 37 | Animation Montage service exposed directly to Python. |
-| [AnimSequenceService](AnimSequenceService.md) | `VibeUE.AnimSequenceService` | 39 | 39 | Animation Sequence service exposed directly to Python. |
+| [AnimMontageService](AnimMontageService.md) | `VibeUE.AnimMontageService` | 41 | 40 | Animation Montage service exposed directly to Python. |
+| [AnimSequenceService](AnimSequenceService.md) | `VibeUE.AnimSequenceService` | 42 | 42 | Animation Sequence service exposed directly to Python. |
 | [AssetDiscoveryService](AssetDiscoveryService.md) | `VibeUE.AssetDiscoveryService` | 9 | 6 | Asset Service - reimport, texture export, any-format import, and a dialog-free delete. |
 | [BehaviorTreeService](BehaviorTreeService.md) | `VibeUE.BehaviorTreeService` | 1 | 1 | Behavior Tree Service - one repair capability the engine does not provide. |
 | [BlackboardService](BlackboardService.md) | `VibeUE.BlackboardService` | 1 | 1 | One read on Blackboard (UBlackboardData) assets that the engine's tools do not give: which Behavior Tree nodes are bound to a key. |
