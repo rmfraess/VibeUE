@@ -96,8 +96,13 @@ grass_info = ls.create_target_layer_info("Grass", "/Game/Landscape")
 grass_info.set_blend_method(unreal.LandscapeTargetLayerBlendMethod.FINAL_WEIGHT_BLENDING)  # NONE for non-weight-blended; confirm enum names via dir()
 unreal.EditorAssetLibrary.save_loaded_asset(grass_info)
 
-# 2. Add the layer to the landscape using the asset from step 1
-ls.add_target_layer(L, grass_info.get_layer_name(), grass_info)   # fallback name: grass_info.get_editor_property('layer_name')
+# 2. Add the layer to the landscape using the asset from step 1 (the landscape material may already have added a
+#    "Grass" target without an asset: then assign it; target layer names compare case-insensitively)
+names = {str(n).lower(): n for n in L.get_target_layer_names()}
+if "grass" in names:
+    L.set_target_layer_info(names["grass"], grass_info)
+else:
+    L.add_target_layer(grass_info.get_layer_name(), grass_info)   # fallback name: grass_info.get_editor_property('layer_name')
 
 # 3. Paint at location
 unreal.LandscapeService.paint_layer_at_location("MyTerrain", "Grass", 500.0, 500.0, 2000.0, 1.0)
@@ -175,7 +180,11 @@ import unreal
 # List all landscapes
 ls = unreal.get_editor_subsystem(unreal.LandscapeEditorSubsystem)
 for l in ls.get_landscapes():
-    print(f"{l.get_actor_label()}: {ls.get_landscape_component_count(l)} components, resolution {ls.get_landscape_resolution(l)}")
+    r, q = ls.get_landscape_resolution(l), l.component_size_quads   # the loaded components' extent
+    # components in the loaded extent: exact for a fully loaded rectangular landscape; unloaded proxies inside the
+    # extent or deleted components are still counted
+    n = (max(r.x - 1, 0) // q) * (max(r.y - 1, 0) // q) if q else 0
+    print(f"{l.get_actor_label()}: ~{n} components (loaded extent), resolution {r.x} x {r.y}")
 
 # Get height at location (trace down through the landscape; height = ztop - distance)
 ztop, zbot = 100000.0, -100000.0
@@ -187,8 +196,8 @@ print(hit)
 L = next(l for l in ls.get_landscapes() if l.get_actor_label() == "MyTerrain")
 loc = L.get_actor_location(); sc = L.get_actor_scale3d()
 vx = round((500.0 - loc.x) / sc.x); vy = round((500.0 - loc.y) / sc.y)
-for n in ls.get_target_layer_names(L):
-    if ls.get_target_layer_info(L, n):
+for n in L.get_target_layer_names():
+    if L.get_target_layer_info(n):
         print(f"{n}: {unreal.LandscapeService.get_weights_in_region('MyTerrain', str(n), vx, vy, 1, 1)[0]}")
 ```
 
@@ -292,7 +301,7 @@ src = "SourceLandscape"
 info = unreal.LandscapeService.get_landscape_info(src)
 ls = unreal.get_editor_subsystem(unreal.LandscapeEditorSubsystem)
 src_l = next(l for l in ls.get_landscapes() if l.get_actor_label() == src)
-layers = [(str(n), ls.get_target_layer_info(src_l, n)) for n in ls.get_target_layer_names(src_l)]
+layers = [(str(n), src_l.get_target_layer_info(n)) for n in src_l.get_target_layer_names()]
 ```
 
 **Step 2: Calculate exact offset position**
@@ -315,7 +324,7 @@ centre = unreal.Vector(new_x + (info.resolution_x - 1) * info.scale.x / 2,
                        info.location.y + (info.resolution_y - 1) * info.scale.y / 2,
                        info.location.z)
 dst_l = ls.create_landscape(centre, info.rotation, info.scale, unreal.IntPoint(count_x, count_y),
-                            info.num_subsections, info.subsection_size_quads, None, 0)   # material, wp_grid_size
+                            info.num_subsections, info.subsection_size_quads, None, 2)   # material, wp_grid_size
 dst_l.set_actor_label(dst)
 ```
 
@@ -324,15 +333,19 @@ dst_l.set_actor_label(dst)
 import tempfile, os
 temp = os.path.join(tempfile.gettempdir(), "terrain_copy.png")
 unreal.LandscapeService.export_heightmap(src, temp)
-ls.import_heightmap_from_file(dst_l, ls.get_active_edit_layer(dst_l), temp, False, False)
+ls.import_heightmap_from_file(dst_l, dst_l.get_edit_layers()[0].get_layer_name(), temp, False, False)
 os.remove(temp)
 ```
 
 **Step 5: Add layers and copy weight painting**
 ```python
+# a default landscape material may already have added some target layers (names compare case-insensitively)
+have = {str(n).lower() for n in dst_l.get_target_layer_names()}
 for name, li in layers:
-    if li:
-        ls.add_target_layer(dst_l, li.get_layer_name(), li)   # fallback name: li.get_editor_property('layer_name')
+    if li and name.lower() in have:
+        dst_l.set_target_layer_info(name, li)
+    elif li:
+        dst_l.add_target_layer(li.get_layer_name(), li)   # fallback name: li.get_editor_property('layer_name')
 
 for name, li in layers:
     weights = unreal.LandscapeService.get_weights_in_region(
@@ -404,14 +417,19 @@ le = unreal.get_editor_subsystem(unreal.LandscapeEditorSubsystem)
 if not any(l.get_actor_label().lower() == "MyTerrain".lower() or l.get_name().lower() == "MyTerrain".lower() for l in le.get_landscapes()):
     # create_landscape takes the landscape CENTRE (25200 = 8*63*100/2: min corner at (0, 0))
     new_l = le.create_landscape(unreal.Vector(25200, 25200, 0), unreal.Rotator(0, 0, 0), unreal.Vector(100, 100, 100),
-                                unreal.IntPoint(8, 8), 1, 63, None, 0)   # ncx/ncy, sections, quads, material, wp_grid_size
+                                unreal.IntPoint(8, 8), 1, 63, None, 2)   # ncx/ncy, sections, quads, material, wp_grid_size
     new_l.set_actor_label("MyTerrain")
 
 landscape = next(a for a in unreal.get_editor_subsystem(unreal.EditorActorSubsystem).get_all_level_actors()
                  if isinstance(a, unreal.Landscape) and a.get_actor_label() == "MyTerrain")
-if unreal.Name("Grass") not in le.get_target_layer_names(landscape):
-    li = unreal.EditorAssetLibrary.load_asset("/Game/Landscape/LI_Grass")
-    le.add_target_layer(landscape, li.get_layer_name(), li)   # fallback name: li.get_editor_property('layer_name')
+names = {str(n).lower(): n for n in landscape.get_target_layer_names()}   # names compare case-insensitively
+if "grass" not in names or landscape.get_target_layer_info(names["grass"]) is None:
+    li = unreal.EditorAssetLibrary.load_asset("/Game/Landscape/Grass_LayerInfo")   # create_target_layer_info's name
+    assert li is not None, "no Grass layer info: create it with le.create_target_layer_info('Grass', '/Game/Landscape')"
+    if "grass" in names:   # a target the material added, without an asset
+        landscape.set_target_layer_info(names["grass"], li)
+    else:
+        landscape.add_target_layer(li.get_layer_name(), li)   # fallback name: li.get_editor_property('layer_name')
 ```
 
 ### Heightmap Sizing Utilities
@@ -527,10 +545,10 @@ if w != target_res or h != target_res:
 ls = unreal.get_editor_subsystem(unreal.LandscapeEditorSubsystem)
 half = (target_res - 1) * 100 / 2   # create_landscape takes the CENTRE; this puts the min corner at (0, 0)
 L = ls.create_landscape(unreal.Vector(half, half, 0), unreal.Rotator(0, 0, 0), unreal.Vector(100, 100, z_scale),
-                        unreal.IntPoint(comp_x, comp_y), sections, quads, None, 0)   # material, wp_grid_size
+                        unreal.IntPoint(comp_x, comp_y), sections, quads, None, 2)   # material, wp_grid_size
 L.set_actor_label("RealWorldTerrain")
 
 # Step 7: Import
-ls.import_heightmap_from_file(L, ls.get_active_edit_layer(L), heightmap_path, False, False)
+ls.import_heightmap_from_file(L, L.get_edit_layers()[0].get_layer_name(), heightmap_path, False, False)
 print(f"Terrain imported at {target_res}x{target_res}")
 ```

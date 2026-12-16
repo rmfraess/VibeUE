@@ -72,11 +72,11 @@ land = next(a for a in unreal.GameplayStatics.get_all_actors_of_class(world, unr
 mat = unreal.load_asset("/Game/Materials/M_Terrain")
 with unreal.ScopedEditorTransaction("Assign landscape material"):
     land.set_editor_property("landscape_material", mat)
-    have = {str(n) for n in sub.get_target_layer_names(land)}
+    have = {str(n).lower() for n in land.get_target_layer_names()}   # names compare case-insensitively
     for n in sub.retrieve_target_layer_names_from_material(mat):
         li = infos[str(n)]   # the info's layer name must equal n
-        if str(n) in have: sub.set_target_layer_info(land, n, li)
-        else: sub.add_target_layer(land, n, li)
+        if str(n).lower() in have: land.set_target_layer_info(n, li)
+        else: land.add_target_layer(n, li)
 
 # VERIFY layers were added (a wrongly named layer info leaves the layer empty)
 info = unreal.LandscapeService.get_landscape_info("MyTerrain")
@@ -141,11 +141,11 @@ mat = unreal.load_asset("/Game/Materials/M_Terrain")
 LAYER_INFO_PATHS = {"Grass": "<Grass layer info path>", "Rock": "<Rock layer info path>", "Sand": "<Sand layer info path>"}
 with unreal.ScopedEditorTransaction("Assign landscape material"):
     land.set_editor_property("landscape_material", mat)
-    have = {str(n) for n in sub.get_target_layer_names(land)}
+    have = {str(n).lower() for n in land.get_target_layer_names()}   # names compare case-insensitively
     for n in sub.retrieve_target_layer_names_from_material(mat):
         li = unreal.load_asset(LAYER_INFO_PATHS[str(n)])
-        if str(n) in have: sub.set_target_layer_info(land, n, li)
-        else: sub.add_target_layer(land, n, li)
+        if str(n).lower() in have: land.set_target_layer_info(n, li)
+        else: land.add_target_layer(n, li)
 
 # Always verify after assignment
 info = unreal.LandscapeService.get_landscape_info("MyTerrain")
@@ -212,7 +212,7 @@ import unreal
 if not unreal.EditorAssetLibrary.does_asset_exist("/Game/Materials/M_Terrain"):
     await call_tool("EditorToolset.MaterialToolset.CreateMaterial", folderPath="/Game/Materials", assetName="M_Terrain")
 
-if not unreal.EditorAssetLibrary.does_asset_exist("/Game/Landscape/LI_Grass"):
+if not unreal.EditorAssetLibrary.does_asset_exist("/Game/Landscape/Grass_LayerInfo"):   # the name it creates
     unreal.get_editor_subsystem(unreal.LandscapeEditorSubsystem).create_target_layer_info("Grass", "/Game/Landscape")
 
 # Only a bare asset name? Search for it (FindAssets sees saved assets only):
@@ -221,9 +221,9 @@ hits = await call_tool(f"{AT}.FindAssets", filter={
 
 # A layer info's layer name and blend method (BlendMethod None = not weight-blended):
 info = await call_tool("EditorToolset.ObjectToolset.GetProperties",
-                       instance={"refPath": "/Game/Landscape/LI_Grass.LI_Grass"},
+                       instance={"refPath": "/Game/Landscape/Grass_LayerInfo.Grass_LayerInfo"},
                        properties=["LayerName", "BlendMethod"])
-{"hits": hits, "LI_Grass": info}
+{"hits": hits, "Grass_LayerInfo": info}
 ```
 
 ### Create Layer Sample Node
@@ -343,17 +343,17 @@ for name in ("Grass", "Rock"):
 
 # 7. Create landscape (create_landscape takes the CENTRE: 25200 = 8*63*100/2, so the min corner is (0, 0))
 L = sub.create_landscape(unreal.Vector(25200, 25200, 0), unreal.Rotator(0, 0, 0), unreal.Vector(100, 100, 100),
-                         unreal.IntPoint(8, 8), 1, 63, None, 0)   # ncx/ncy, sections, quads, material, wp_grid_size
+                         unreal.IntPoint(8, 8), 1, 63, None, 2)   # ncx/ncy, sections, quads, material, wp_grid_size
 L.set_actor_label("MyTerrain")
 
 # 8. Assign material with layer info
 mat = unreal.load_asset(mat_path)
 with unreal.ScopedEditorTransaction("Assign landscape material"):
     L.set_editor_property("landscape_material", mat)
-    have = {str(n) for n in sub.get_target_layer_names(L)}
+    have = {str(n).lower() for n in L.get_target_layer_names()}   # names compare case-insensitively
     for n in sub.retrieve_target_layer_names_from_material(mat):
-        if str(n) in have: sub.set_target_layer_info(L, n, infos[str(n)])
-        else: sub.add_target_layer(L, n, infos[str(n)])
+        if str(n).lower() in have: L.set_target_layer_info(n, infos[str(n)])
+        else: L.add_target_layer(n, infos[str(n)])
 
 print("Landscape setup complete!")
 ```

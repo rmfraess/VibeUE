@@ -81,8 +81,9 @@ call_tool MaterialToolset.GetPropertyInput    {"material": {"refPath": "<materia
   `GetExpressionInputs`, `Recompile`.
   Plus `ObjectToolset.GetProperties`/`SetProperties` for any material or expression property (e.g. the
   LayerBlend's `Layers`), and `AssetToolset.SaveAsset`/`Exists`.
-- **Layer info assets and landscape assignment** — Python, via `unreal.LandscapeEditorSubsystem`
-  (`create_target_layer_info`, `add_target_layer`, `set_target_layer_info`) in `execute_python`.
+- **Layer info assets and landscape assignment** — Python in `execute_python`: `unreal.LandscapeEditorSubsystem`
+  creates the asset (`create_target_layer_info`); the `unreal.Landscape` actor assigns it (`add_target_layer`,
+  `set_target_layer_info`).
 - **LandscapeMaterialService** (`execute_python`) — `create_auto_material`: the whole production
   material in one call (see `landscape-auto-material`). Also `create_height_mask_node` /
   `create_slope_mask_node` (a whole mask network), `connect_to_layer_input` (a mask into a
@@ -104,7 +105,7 @@ call_tool MaterialToolset.GetPropertyInput    {"material": {"refPath": "<materia
 
 Each layer name needs a matching `ULandscapeLayerInfoObject` asset:
 - Create **before** assigning material to landscape
-- Create with `LandscapeEditorSubsystem.create_target_layer_info(layer_name, folder)` — it returns the asset
+- Create with `unreal.get_editor_subsystem(unreal.LandscapeEditorSubsystem).create_target_layer_info(layer_name, folder)` — it returns the asset
 - **ALWAYS keep the returned asset and use `li.get_path_name()`** — never guess paths
 
 ### ⚠️ A Wrong Layer Info Leaves the Layer Empty

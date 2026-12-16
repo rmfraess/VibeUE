@@ -99,8 +99,12 @@ Import with the engine's `LandscapeEditorSubsystem`:
 ```python
 ls = unreal.get_editor_subsystem(unreal.LandscapeEditorSubsystem)
 L = next(l for l in ls.get_landscapes() if l.get_actor_label() == label)
-ls.import_heightmap_from_file(L, ls.get_active_edit_layer(L), path, False, False)  # resample=False, flip_y=False
+ls.import_heightmap_from_file(L, L.get_edit_layers()[0].get_layer_name(), path, False, False)  # bottom edit layer; resample, flip_y
 ```
+
+The import replaces that edit layer's heights. Layer 0, the bottom one, is right for a new landscape. On an existing
+landscape list the layers (`[str(e.get_layer_name()) for e in L.get_edit_layers()]`) and pass the one you mean: a
+locked or computed layer (e.g. a spline layer) raises, and the layers above it still add their changes.
 
 With `resample=False` the heightmap file resolution must **exactly match** the landscape resolution; a size mismatch will fail or produce flat/corrupt terrain. `resample=True` fits other sizes (`flip_y=True` if row 0 is max-Y), but a bicubic `resize_heightmap` gives smoother results. Create the landscape first so you control XY/Z scale.
 
@@ -120,6 +124,9 @@ With `resample=False` the heightmap file resolution must **exactly match** the l
 | 16×16     | 127   | 1        | **2033×2033**  | ~2.0 km | High detail, more components |
 | 32×32     | 63    | 2        | **4033×4033**  | ~4.0 km | Large open world |
 | 32×32     | 127   | 2        | **8129×8129**  | ~8.1 km | Max single tile |
+
+In a World Partition level `create_landscape` makes at most 16 components per axis; the 32×32 rows need a level
+without World Partition.
 
 **⚠️ 1081×1081 is NOT a valid performant config!** The only config producing 1081 is `36×36 components, 15 quads, 2 sections` — which has 1296 components and **will timeout**. Never request or assume 1081.
 
@@ -159,7 +166,7 @@ If you already have a heightmap at a non-matching resolution:
 
 ### World Partition landscapes (streaming proxies)
 
-In a **World Partition** level, pass the `wp_grid_size` argument (components per proxy grid cell,
+In a **World Partition** level, pass the `world_partition_grid_size` argument (components per proxy grid cell,
 e.g. `2`) of `LandscapeEditorSubsystem.create_landscape` to split the landscape into `ALandscapeStreamingProxy` actors —
 the same thing the editor's New Landscape tool does in a WP world:
 
@@ -381,7 +388,7 @@ VibeUE's old `MaterialService` is **deleted**: generic material work is Epic's
 Every paint layer needs a `ULandscapeLayerInfoObject` asset:
 1. Create with `ls.create_target_layer_info(layer_name, folder)` (`ls = unreal.get_editor_subsystem(unreal.LandscapeEditorSubsystem)`); it returns the asset
 2. **ALWAYS keep the returned asset and use `li.get_path_name()`** — never guess paths
-3. Then add to the landscape with `ls.add_target_layer(L, li.get_layer_name(), li)` (fallback name: `li.get_editor_property('layer_name')`)
+3. Then add it with the Landscape actor's `L.add_target_layer(li.get_layer_name(), li)` (fallback name: `li.get_editor_property('layer_name')`)
 
 ### Material Must Be Compiled First
 
@@ -443,10 +450,12 @@ Do this in separate steps:
 | Creating landscape then downloading heightmap (wrong order) | Decide config → calculate resolution → download at that resolution → create landscape → import |
 | `info.scale_x` on LandscapeInfo_Custom | `info.scale.x` — `scale`, `location`, `rotation` are Vector/Rotator structs, not flattened floats |
 | Assuming a landscape is centered on its location | It spans **+X/+Y from its location** (corner-anchored): bounds = `location` to `location + (resolution-1)*scale`. A landscape created at (0,0) with 505 res @ scale 100 covers (0,0)–(50400,50400); its center is (25200,25200) |
-| `AssetTools.create_asset(..., unreal.LandscapeLayerInfoObject, None)` to make a layer info | Yields a broken asset with `LayerName=None`, and `layer_name` is **read-only** from Python so it can't be fixed afterwards. Use `LandscapeEditorSubsystem.create_target_layer_info(layer_name, folder)` — or `EditorAssetLibrary.duplicate_asset` an existing LayerInfo, which keeps its baked LayerName |
+| `AssetTools.create_asset(..., unreal.LandscapeLayerInfoObject, None)` to make a layer info | Yields a broken asset with `LayerName=None`, and `layer_name` is **read-only** from Python so it can't be fixed afterwards. Use `ls.create_target_layer_info(layer_name, folder)` (`ls = unreal.get_editor_subsystem(unreal.LandscapeEditorSubsystem)`) — or `EditorAssetLibrary.duplicate_asset` an existing LayerInfo, which keeps its baked LayerName |
 | Retrying `ls.create_landscape` after `PYTHON_EXECUTION_TIMEOUT` | The first call usually still completes in the background — check `ls.get_landscapes()` for the label before retrying |
 | Clearing a World-Partition landscape (parent + streaming proxies) | `ls.delete_landscape(L)` (`LandscapeEditorSubsystem`; raises if any WP proxy is unloaded, so load all first) removes the landscape together with its streaming proxies. **Do NOT `destroy_actor` the proxies yourself** — destroying a proxy while the `LandscapeInfo` still references it crashes the editor (access violation in the Landscape module). With the editor closed, deleting the proxy package files under `__ExternalActors__` is the other safe route. |
-| `info.component_count_x` / `info.component_count_y` | `info.num_components` is the TOTAL count (e.g. 64 for 8×8) — there are no per-axis fields |
+| `ls.add_target_layer(L, ...)`, `ls.get_target_layer_names(L)`, `ls.get_active_edit_layer(L)`, `ls.create_edit_layer(L, ...)`, `ls.get_landscape_component_count(L)` on `LandscapeEditorSubsystem` | Target and edit layers are the Landscape actor's: `L.add_target_layer(name, info)`, `L.get_target_layer_names()`, `L.get_target_layer_info(name)`, `L.set_target_layer_info(name, info)`, `L.get_edit_layers()`, `L.create_edit_layer(name, cls)`. There is no active edit layer or component count call: pass a layer name, e.g. `L.get_edit_layers()[0].get_layer_name()` for the bottom layer of a new landscape |
+| `create_landscape(..., material, 0)` in a World Partition level | Raises "World Partition grid size 0 is out of range": the last argument is components per streaming proxy, 1 to 16 in World Partition (ignored elsewhere); pass 2. World Partition also allows at most 16 components per axis here |
+| `info.component_count_x` / `info.component_count_y` | `info.num_components` is the TOTAL count (e.g. 64 for 8×8) — there are no per-axis fields. It counts the Landscape actor's own components, so it is 0 for a World Partition landscape (components live in its streaming proxies) |
 | `info.rotation.x` (Rotator) | Rotator fields are `.roll` / `.pitch` / `.yaw` — there is no `.x/.y/.z` on Rotator (only Vector has those) |
 
 ---
@@ -482,11 +491,12 @@ material skill through `GetSkills` (AgentSkillToolset):
 - Get the reserved spline layer by reusing an existing `LandscapeEditLayerSplines` layer or creating one; an ordinary layer named "Splines" is not one:
 
   ```python
-  ls = unreal.get_editor_subsystem(unreal.LandscapeEditorSubsystem)
-  T = unreal.LandscapeEditLayerSplines.static_class()  # get_edit_layer_type returns a UClass
-  ex = [n for n in ls.get_edit_layer_names(L) if ls.get_edit_layer_type(L, n) == T]
-  name = ex[0] if ex else ls.create_edit_layer(L, 'Splines', T)
-  idx = ls.get_edit_layer_index(L, name)
+  ex = [e for e in L.get_edit_layers() if isinstance(e, unreal.LandscapeEditLayerSplines)]
+  taken = {str(e.get_layer_name()).lower() for e in L.get_edit_layers()}
+  free = 'Splines' if 'splines' not in taken else 'None'   # 'None': the engine picks a unique name
+  layer = ex[0] if ex else L.create_edit_layer(free, unreal.LandscapeEditLayerSplines)
+  name = layer.get_layer_name()
+  idx = list(L.get_edit_layers()).index(layer)   # 0 is the bottom of the stack
   ```
 
   If splines were previously baked into a base layer, creating a spline layer can apply the deformation again; inspect the existing terrain first. Check settled grading/paint after a later tick and save the task-owned affected packages, including external actor packages.
@@ -500,7 +510,7 @@ material skill through `GetSkills` (AgentSkillToolset):
 - `flatten_at_location` and `set_height_in_region` read and write the same edit layer now, so a region write stays inside its brush on World Partition; `apply_erosion` was always safe.
 - A vertex on a component border is stored in both components. Every height writer (set_height_in_region, the brushes, raise_lower_region, the semantic features, the imports) now writes both copies; before VibeUE 5-9 of 2026-11-25 a write whose rectangle started, ended or lay on a border wrote one copy and the border row never showed (#717). To check a landscape for it: `export_heightmap` then `diff_heightmap` on that file must report 0 differences when the landscape has a single edit layer.
 - `load_level` from Python leaves all WP cells unloaded for the rest of the session, and creating a landscape headless produces a broken landscape (zero heights, no collision).
-- Delete a landscape together with its streaming proxies via `LandscapeEditorSubsystem.delete_landscape(L)` (load all proxies first); destroying proxy actors by hand crashes the editor.
+- Delete a landscape together with its streaming proxies via the subsystem's `delete_landscape` (`ls = unreal.get_editor_subsystem(unreal.LandscapeEditorSubsystem)`, then `ls.delete_landscape(L)`; load all proxies first); destroying proxy actors by hand crashes the editor.
 - The edit-layer merge can re-surface old garbage after a later merge (a brush spawn, `apply_splines_to_landscape`); re-verify landmarks by trace after any landscape-touching op.
 - Spawning any WaterBody auto-spawns a `WaterBrushManager` (`affects_landscape` defaults True) that adds a "Water" edit layer and poisons the terrain; flip that CDO default first and delete any spawned manager. `WaterZone.zone_extent` is on the actor; the river/lake seam material is `lake_transition_material`; `target_wave_mask_depth` is the still-water knob.
 

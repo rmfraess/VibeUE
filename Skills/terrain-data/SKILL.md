@@ -200,7 +200,7 @@ ls = unreal.get_editor_subsystem(unreal.LandscapeEditorSubsystem)
 sx, sy, sz = 1714.2857, 1714.2857, 741   # XY = 100000 * map_size / (resolution - 1), Z from suggestedZScale
 half = 8 * 2 * 63 / 2          # quads from the corner to the centre; create_landscape takes the CENTRE
 L = ls.create_landscape(unreal.Vector(half * sx, half * sy, 0), unreal.Rotator(0, 0, 0), unreal.Vector(sx, sy, sz),
-                        unreal.IntPoint(8, 8), 2, 63, None, 0)   # ncx/ncy, sections, quads, material, wp_grid_size
+                        unreal.IntPoint(8, 8), 2, 63, None, 2)   # ncx/ncy, sections, quads, material, wp_grid_size
 L.set_actor_label("MyLandscape")
 ```
 
@@ -250,6 +250,8 @@ L.set_actor_label("MyLandscape")
 | 1009        | 16×16     | 63    | 1        | ~1.0 km            |
 | 2017        | 16×16     | 63    | 2        | ~2.0 km            |
 | 4033        | 32×32     | 63    | 2        | ~4.0 km            |
+
+In a World Partition level `create_landscape` makes at most 16 components per axis; 32×32 needs a level without it.
 
 
 > "km at scale=100" is the UE world size when landscape XY scale = 100 cm/quad (default). Adjust scale to match real geography (see below).

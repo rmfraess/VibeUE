@@ -21,7 +21,7 @@ L = ls.create_landscape(
     1,                       # sections per component
     63,                      # quads per section
     None,                    # material (assign later)
-    0)                       # wp_grid_size (components per proxy grid cell in a World Partition level)
+    2)                       # wp_grid_size (components per proxy grid cell in a World Partition level)
 L.set_actor_label("MyTerrain")
 print(f"Created: {L.get_actor_label()}")
 ```
@@ -76,11 +76,11 @@ L = ls.create_landscape(
     sections,
     quads,
     None,   # material
-    0)      # wp_grid_size
+    2)      # wp_grid_size
 L.set_actor_label("MtFuji")
 
 # 5. Import — sizes match perfectly
-ls.import_heightmap_from_file(L, ls.get_active_edit_layer(L), "C:/Heightmaps/mt_fuji_1009x1009.png", False, False)
+ls.import_heightmap_from_file(L, L.get_edit_layers()[0].get_layer_name(), "C:/Heightmaps/mt_fuji_1009x1009.png", False, False)
 ```
 
 **Fallback: Resize existing heightmap to match landscape**
@@ -110,7 +110,8 @@ if resize_result.success:
     # Now import the resized file
     ls = unreal.get_editor_subsystem(unreal.LandscapeEditorSubsystem)
     L = next(l for l in ls.get_landscapes() if l.get_actor_label() == "MyTerrain")
-    ls.import_heightmap_from_file(L, ls.get_active_edit_layer(L), resize_result.output_file, False, False)
+    # bottom edit layer: on a landscape with several layers pass the one you mean (see the landscape skill)
+    ls.import_heightmap_from_file(L, L.get_edit_layers()[0].get_layer_name(), resize_result.output_file, False, False)
 ```
 
 **Alternative: Find a landscape config that matches your heightmap**
@@ -282,7 +283,8 @@ temp_path = os.path.join(unreal.Paths.project_saved_dir(), "temp_heightmap.raw")
 unreal.LandscapeService.export_heightmap("SourceLandscape", temp_path)
 ls = unreal.get_editor_subsystem(unreal.LandscapeEditorSubsystem)
 dest = next(l for l in ls.get_landscapes() if l.get_actor_label() == "DestLandscape")
-ls.import_heightmap_from_file(dest, ls.get_active_edit_layer(dest), temp_path, False, False)
+# bottom edit layer: on a landscape with several layers pass the one you mean (see the landscape skill)
+ls.import_heightmap_from_file(dest, dest.get_edit_layers()[0].get_layer_name(), temp_path, False, False)
 os.remove(temp_path)  # Clean up
 os.remove(os.path.splitext(temp_path)[0] + ".json")  # .raw export writes a width/height/bpp sidecar
 ```
@@ -298,12 +300,15 @@ info = unreal.LandscapeService.get_landscape_info(src)
 ls = unreal.get_editor_subsystem(unreal.LandscapeEditorSubsystem)
 src_l = next(l for l in ls.get_landscapes() if l.get_actor_label() == src)
 dst_l = next(l for l in ls.get_landscapes() if l.get_actor_label() == dst)
-layers = [(str(n), ls.get_target_layer_info(src_l, n)) for n in ls.get_target_layer_names(src_l)]
+layers = [(str(n), src_l.get_target_layer_info(n)) for n in src_l.get_target_layer_names()]
 
-# 1. Add all layers to destination
+# 1. Add all layers to destination (target layer names compare case-insensitively)
+have = {str(n).lower() for n in dst_l.get_target_layer_names()}
 for name, li in layers:
-    if li:
-        ls.add_target_layer(dst_l, li.get_layer_name(), li)   # fallback name: li.get_editor_property('layer_name')
+    if li and name.lower() in have:
+        dst_l.set_target_layer_info(name, li)
+    elif li:
+        dst_l.add_target_layer(li.get_layer_name(), li)   # fallback name: li.get_editor_property('layer_name')
 
 # 2. Copy weights for each layer
 for name, li in layers:

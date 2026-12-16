@@ -9,7 +9,7 @@ sub = unreal.get_editor_subsystem(unreal.LandscapeEditorSubsystem)
 
 # create_landscape takes the landscape CENTRE: 25200 = 8*63*100/2, so the min corner lands on (0, 0)
 L = sub.create_landscape(unreal.Vector(25200, 25200, 0), unreal.Rotator(0,0,0), unreal.Vector(100,100,100),
-                         unreal.IntPoint(8, 8), 1, 63, None, 0)   # ncx/ncy, sections, quads, material, wp_grid_size
+                         unreal.IntPoint(8, 8), 1, 63, None, 2)   # ncx/ncy, sections, quads, material, wp_grid_size
 label = "SkillTest_Landscape"
 L.set_actor_label(label)
 print("create_landscape:", L.get_actor_label())

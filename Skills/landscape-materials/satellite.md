@@ -74,5 +74,5 @@ unreal.LandscapeService.set_weights_in_region("MyTerrain", "Grass", ...)
 1. **Always attach the satellite image** — without seeing it, you're guessing
 2. **PIL/Pillow is NOT available** in Unreal Python — don't try to read pixels programmatically
 3. **Use visual analysis + slope/height data** — combine what you see with terrain metrics
-4. **`LandscapeEditorSubsystem.import_weightmap_from_file(L, ls.get_active_edit_layer(L), unreal.Name(layer_name), path, False, False)`** can import 8-bit grayscale PNGs as per-layer weight masks if available
+4. With `ls = unreal.get_editor_subsystem(unreal.LandscapeEditorSubsystem)`, **`ls.import_weightmap_from_file(L, edit_layer_name, unreal.Name(layer_name), path, False, False)`** (`edit_layer_name`: a name from `[str(e.get_layer_name()) for e in L.get_edit_layers()]`; the bottom one, index 0, on a new landscape) can import 8-bit grayscale PNGs as per-layer weight masks if available
 5. **Describe what you see** in the satellite image before creating painting rules — this validates your analysis
