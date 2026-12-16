@@ -37,7 +37,7 @@ tool, and its notes. In a live editor `get_symbol` / `search_symbols` show the s
 | [NiagaraScratchPadService](NiagaraScratchPadService.md) | `VibeUE.NiagaraScratchPadService` | 19 | 18 | Niagara Scratch Pad Service - the inside of a scratch-pad module's node graph. |
 | [PIEActorService](PIEActorService.md) | `VibeUE.PIEActorService` | 7 | 7 | Spawn and destroy transient actors inside a running Play-In-Editor (PIE) world. |
 | [PerformanceService](PerformanceService.md) | `VibeUE.PerformanceService` | 7 | 7 | Performance service — what UE 5.9's native PerfToolset lacks: trace+log analysis, forced hitches to validate a verdict, trace-attached standalone play, and editor background-throttling control. |
-| [PythonTools](PythonTools.md) | none | 5 | 0 | Editor-safety helpers for scripts run through the engine's execute_python. |
+| [PythonTools](PythonTools.md) | none | 7 | 0 | Editor-safety helpers for scripts run through the engine's execute_python. |
 | [RuntimeVirtualTextureService](RuntimeVirtualTextureService.md) | `VibeUE.RuntimeVirtualTextureService` | 2 | 2 | Service for managing Runtime Virtual Textures (RVT). |
 | [SkeletonService](SkeletonService.md) | `VibeUE.SkeletonService` | 19 | 18 | Skeleton Service - writing the bone hierarchy, and the skeleton-side data nothing else owns. |
 | [SoundCueService](SoundCueService.md) | `VibeUE.SoundCueService` | 2 | 2 | SoundCue authoring service exposed directly to Python. |
