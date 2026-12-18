@@ -1342,6 +1342,9 @@ public:
 	 * Returns world-space Z heights for each vertex in the region.
 	 * The array is row-major (SizeX values per row, SizeY rows).
 	 *
+	 * World Partition: returns an empty array, and logs why, when a vertex it reads is not on a loaded landscape
+	 * proxy (a vertex on an unloaded proxy's border counts). The engine would return made-up values there.
+	 *
 	 * @param LandscapeNameOrLabel - Name or label of the landscape
 	 * @param StartX - Start X vertex index
 	 * @param StartY - Start Y vertex index
@@ -1706,6 +1709,9 @@ public:
 	 * Bulk-read layer weights as a flat float array (0.0–1.0), row-major.
 	 * Maps to action="get_weights_in_region"
 	 *
+	 * World Partition: returns an empty array, and logs why, when a vertex it reads is not on a loaded landscape
+	 * proxy (a vertex on an unloaded proxy's border counts). The engine would return made-up values there.
+	 *
 	 * @param LandscapeNameOrLabel - Name or label of the landscape
 	 * @param LayerName - Layer to read
 	 * @param StartX - Start vertex X
@@ -1788,6 +1794,10 @@ public:
 	/**
 	 * Check if a world position is inside a hole.
 	 * Maps to action="get_hole_at_location"
+	 *
+	 * World Partition: returns false, and logs why, when a vertex it reads (the nearest vertex) is not on a loaded
+	 * landscape proxy (a vertex on an unloaded proxy's border counts). The engine would return made-up values
+	 * there. A refusal looks like a real "no hole"; the log says which.
 	 *
 	 * @param LandscapeNameOrLabel - Name or label of the landscape
 	 * @param WorldX - World X coordinate
@@ -2118,10 +2128,14 @@ public:
 	 * Analyze terrain statistics (height range, slope, roughness) for a region.
 	 * Maps to action="analyze_terrain"
 	 *
+	 * World Partition: fails (ErrorMessage says why, and it is logged) when a vertex it reads is not on a loaded
+	 * landscape proxy (a vertex on an unloaded proxy's border counts); for the whole landscape (Radius <= 0),
+	 * while any of its proxies is unloaded. The engine would return made-up values there.
+	 *
 	 * @param LandscapeNameOrLabel - Landscape to analyze
-	 * @param CenterX              - World X center (0 = whole landscape)
+	 * @param CenterX              - World X center
 	 * @param CenterY              - World Y center
-	 * @param Radius               - Analysis radius in world units (0 = whole landscape)
+	 * @param Radius               - Analysis radius in world units (<= 0 = whole landscape)
 	 * @return Terrain statistics including height range, average slope, roughness
 	 */
 	UFUNCTION(BlueprintCallable, meta = (AICallable, AIAccessMode = "Read"), Category ="VibeUE|Landscape")
@@ -2137,8 +2151,12 @@ public:
 	 *
 	 * Pass all zeros to analyze the entire landscape.
 	 *
+	 * World Partition: returns an empty array, and logs why, when a vertex it reads is not on a loaded landscape
+	 * proxy (a vertex on an unloaded proxy's border counts); for the whole landscape (MinWorldX and MaxWorldX both
+	 * 0), while any of its proxies is unloaded. The engine would return made-up values there.
+	 *
 	 * @param LandscapeNameOrLabel - Landscape to query
-	 * @param MinWorldX            - Region min world X (0 = whole landscape)
+	 * @param MinWorldX            - Region min world X (0, with MaxWorldX 0 = whole landscape)
 	 * @param MinWorldY            - Region min world Y
 	 * @param MaxWorldX            - Region max world X
 	 * @param MaxWorldY            - Region max world Y
@@ -2155,6 +2173,10 @@ public:
 	/**
 	 * Find world-space centers of areas where the terrain is flatter than a threshold.
 	 * Maps to action="find_flat_areas"
+	 *
+	 * World Partition: searches the whole landscape, so returns an empty array (and logs why) while any of its
+	 * proxies is unloaded. The engine would return made-up values there. A refusal looks like a real "no flat
+	 * areas"; the log says which.
 	 *
 	 * @param LandscapeNameOrLabel - Landscape to search
 	 * @param MaxSlopeDegrees      - Maximum slope considered flat (default 5)
@@ -2460,6 +2482,10 @@ public:
 	 * Maps to action="get_height_at_location"
 	 * Read-only: does not dirty the map or add an undo entry.
 	 *
+	 * World Partition: Valid is false, and the reason is logged, when a vertex it reads (the 2x2 vertices around
+	 * the point) is not on a loaded landscape proxy (a vertex on an unloaded proxy's border counts). The engine
+	 * would return made-up values there.
+	 *
 	 * @param LandscapeNameOrLabel - Name or label of the landscape
 	 * @param WorldX - World X coordinate
 	 * @param WorldY - World Y coordinate
@@ -2473,6 +2499,10 @@ public:
 	/**
 	 * Get the slope angle in degrees at a world location.
 	 * Maps to action="get_slope_at_location"
+	 *
+	 * World Partition: returns -1.0, and logs why, when a vertex it reads (the 3x3 vertices around the nearest
+	 * one) is not on a loaded landscape proxy (a vertex on an unloaded proxy's border counts). The engine would
+	 * return made-up values there.
 	 *
 	 * @param LandscapeNameOrLabel - Landscape to query
 	 * @param WorldX               - World X coordinate
@@ -2488,6 +2518,10 @@ public:
 	/**
 	 * Get the terrain surface normal at a world location.
 	 * Maps to action="get_normal_at_location"
+	 *
+	 * World Partition: returns ZeroVector, and logs why, when a vertex it reads (the 3x3 vertices around the
+	 * nearest one) is not on a loaded landscape proxy (a vertex on an unloaded proxy's border counts). The engine
+	 * would return made-up values there.
 	 *
 	 * @param LandscapeNameOrLabel - Landscape to query
 	 * @param WorldX               - World X coordinate
