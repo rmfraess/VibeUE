@@ -134,7 +134,9 @@ async def build_fixture():
         svc.add_layer(LABEL, info.asset_path)
     else:  # 5-9-preview: the engine's layer-info and target-layer calls
         les_land = unreal.get_editor_subsystem(unreal.LandscapeEditorSubsystem)
-        info = les_land.create_target_layer_info(LAYER, ROOT)
+        existing = ROOT + "/" + LAYER + "_LayerInfo"   # from an earlier run: the engine call refuses to overwrite it
+        info = (unreal.EditorAssetLibrary.load_asset(existing) if unreal.EditorAssetLibrary.does_asset_exist(existing)
+                else les_land.create_target_layer_info(LAYER, ROOT))
         assert info is not None, "create_target_layer_info failed"
         land = next(a for a in unreal.get_editor_subsystem(unreal.EditorActorSubsystem).get_all_level_actors()
                     if isinstance(a, unreal.Landscape) and a.get_actor_label() == LABEL)

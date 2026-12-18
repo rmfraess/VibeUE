@@ -139,6 +139,42 @@ def _proxy_rows():
             for p in _loaded_proxies()}
 
 
+# 5-9-preview cuts LandscapeService.create_landscape, add_layer and LandscapeMaterialService.create_layer_info_object
+# (the engine covers them): the fixture uses the engine's calls there, and the never-split landscape checks are skipped
+# (the engine's create_landscape always splits a World Partition landscape into streaming proxies).
+SERVICE_CREATE = hasattr(unreal.LandscapeService, "create_landscape")
+
+
+def _create(label, corner, components, grid):
+    """A landscape with its min corner at `corner`."""
+    if SERVICE_CREATE:
+        res = unreal.LandscapeService.create_landscape(corner, unreal.Rotator(0, 0, 0),
+                                                       unreal.Vector(SCALE, SCALE, SCALE), SECTIONS, QUADS,
+                                                       components, components, label, grid)
+        assert res.success, res.error_message
+        return
+    half = components * SECTIONS * QUADS * SCALE / 2
+    land = unreal.get_editor_subsystem(unreal.LandscapeEditorSubsystem).create_landscape(
+        unreal.Vector(corner.x + half, corner.y + half, corner.z), unreal.Rotator(0, 0, 0),
+        unreal.Vector(SCALE, SCALE, SCALE), unreal.IntPoint(components, components), SECTIONS, QUADS, None, grid)
+    assert land is not None, "LandscapeEditorSubsystem.create_landscape failed"
+    land.set_actor_label(label)
+
+
+def _add_layer(label):
+    if SERVICE_CREATE:
+        info = unreal.LandscapeMaterialService.create_layer_info_object(LAYER, ROOT, True)
+        assert unreal.LandscapeService.add_layer(label, info.asset_path), "add_layer failed"
+        return
+    existing = ROOT + "/" + LAYER + "_LayerInfo"   # from an earlier run: the engine call refuses to overwrite it
+    info = (unreal.EditorAssetLibrary.load_asset(existing) if unreal.EditorAssetLibrary.does_asset_exist(existing)
+            else unreal.get_editor_subsystem(unreal.LandscapeEditorSubsystem).create_target_layer_info(LAYER, ROOT))
+    assert info is not None, "create_target_layer_info failed"
+    land = next(a for a in unreal.get_editor_subsystem(unreal.EditorActorSubsystem).get_all_level_actors()
+                if isinstance(a, unreal.Landscape) and a.get_actor_label() == label)
+    land.add_target_layer(LAYER, info)
+
+
 async def build_fixture():
     """New World Partition map, a 61 x 61 landscape split into 4 streaming proxies, a painted layer, saved."""
     svc = unreal.LandscapeService
@@ -148,17 +184,13 @@ async def build_fixture():
             assert unreal.EditorAssetLibrary.delete_asset(path), "could not delete old " + path
     assert les.new_level(MAP, True), "new World Partition level failed"
     await _settle(1)
-    res = svc.create_landscape(unreal.Vector(0, 0, 0), unreal.Rotator(0, 0, 0), unreal.Vector(SCALE, SCALE, SCALE),
-                               SECTIONS, QUADS, COMPONENTS, COMPONENTS, LABEL, GRID)
-    assert res.success, res.error_message
+    _create(LABEL, unreal.Vector(0, 0, 0), COMPONENTS, GRID)
     assert svc.set_height_in_region(LABEL, 0, 0, RES, RES, [height(x, y) for y in range(RES) for x in range(RES)]), \
         "set_height_in_region failed"
-    info = unreal.LandscapeMaterialService.create_layer_info_object(LAYER, ROOT, True)
-    assert svc.add_layer(LABEL, info.asset_path), "add_layer failed"
+    _add_layer(LABEL)
     assert svc.paint_layer_at_location(LABEL, LAYER, PAINT_PT[0], PAINT_PT[1], 900.0, 1.0), "paint failed"
-    mono = svc.create_landscape(MONO_LOCATION, unreal.Rotator(0, 0, 0), unreal.Vector(SCALE, SCALE, SCALE),
-                                SECTIONS, QUADS, 2, 2, MONO, 0)
-    assert mono.success, mono.error_message
+    if SERVICE_CREATE:
+        _create(MONO, MONO_LOCATION, 2, 0)
     await _settle()
     assert unreal.EditorLoadingAndSavingUtils.save_dirty_packages(True, True), "save_dirty_packages failed"
     saved = svc.save_landscape(LABEL)
@@ -187,8 +219,9 @@ async def run():
     ref = {"heights": [_height(*v) for v in SAMPLES], "weight": _weight(45, 45)}
     _check(results, "all loaded: list_landscapes keeps each streaming proxy's own component count (no false alarm)",
            [4, 4, 4, 4], sorted(_proxy_rows().values()))
-    _check(results, "fixture: the monolithic landscape is one actor of 2 x 2 components, in the same WP level",
-           {"num_components": 4, "resolution": [31, 31], "unloaded_proxy_count": 0}, _info(MONO))
+    if SERVICE_CREATE:
+        _check(results, "fixture: the monolithic landscape is one actor of 2 x 2 components, in the same WP level",
+               {"num_components": 4, "resolution": [31, 31], "unloaded_proxy_count": 0}, _info(MONO))
     _check(results, "fixture: all loaded, the bowl and the painted layer read back", [True, True],
            [all(h[0] and _near(h[1], height(*v)) for h, v in zip(ref["heights"], SAMPLES)), ref["weight"] == 1.0])
 
@@ -229,11 +262,12 @@ async def run():
            str(r.error_message))
 
     # A landscape in the same World Partition level that was never split stays one actor.
-    r = svc.resize_landscape(MONO, 3, 3)
-    await _settle()
-    _check(results, "resize_landscape keeps a landscape that was never split one actor (no new proxies)",
-           [True, 4, {"num_components": 9, "resolution": [46, 46], "unloaded_proxy_count": 0}],
-           [bool(r.success), len(_loaded_proxies()), _info(str(r.actor_label) or MONO)])
+    if SERVICE_CREATE:
+        r = svc.resize_landscape(MONO, 3, 3)
+        await _settle()
+        _check(results, "resize_landscape keeps a landscape that was never split one actor (no new proxies)",
+               [True, 4, {"num_components": 9, "resolution": [46, 46], "unloaded_proxy_count": 0}],
+               [bool(r.success), len(_loaded_proxies()), _info(str(r.actor_label) or MONO)])
 
     # resize_landscape with everything loaded: same size, then twice the components.
     r = svc.resize_landscape(LABEL, COMPONENTS, COMPONENTS)
