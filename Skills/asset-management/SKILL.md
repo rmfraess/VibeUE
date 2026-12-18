@@ -34,7 +34,7 @@ and remapping through the existing engine Python API; no native service rebuild.
 >
 > | Tool | Why it survives |
 > |---|---|
-> | `mesh_summary(mesh_path)` | One small answer (about 0.5-1 KB) to "is it Nanite, how many triangles per LOD, which screen sizes, which slots, what collision": Epic's `StaticMeshToolset` needs one call per number and has nothing for Nanite settings or simple shapes. See "Static mesh summary" below |
+> | `mesh_summary(mesh_path)` | One small answer (about 0.5-1 KB) to "is it Nanite, how many Nanite triangles and vertices, how many triangles per LOD, which screen sizes, which slots, what collision", for a static or skeletal mesh: Epic's `StaticMeshToolset` needs one call per number and has nothing for Nanite settings or simple shapes, and a skeletal mesh's Nanite counts have no direct Python getter. See "Mesh summary" below |
 > | `reimport_asset(asset_path, new_source_path)` | Nothing in Epic's toolset surface reimports an asset |
 > | `list_soft_references(asset_path, referenced_class, target_path, property_path)` -> list struct; `replace_soft_references(asset_path, expected_value, new_value, property_path, preview, replace_all_matches)` -> result struct | **Soft references of a data asset or DataTable as paths, and a guarded retarget.** A Python read of a `TSoftObjectPtr` property loads its target (a map then stays resident). Epic's `ObjectToolset.GetProperties` / `SetProperties` read and write ONE known field as a path, but do not find the fields that reference a target, check the old value, preview, count matches or refuse a destination that does not exist. See "Soft references" below |
 > | `move_assets_clean(source_paths, destination_paths)` -> result struct; `check_moved_asset(source, destination)` -> entry | **Move or rename assets and read the result back.** `rename_assets` and `AssetToolset.Move` return success while leaving a move half done: a map that references the asset is not loaded, so an `ObjectRedirector` stays at the old path; an asset a live object holds can be copied, leaving a twin at the old path that a save-all writes back. This fixes up the redirectors the move caused and reports each pair as `moved` / `redirector_left` / `twin_left` / `failed`. See "Moving assets" below |
@@ -597,21 +597,28 @@ vibeue.exec_tool("EditorToolset.TextureToolset", "import_file", {"file": "C:/Tex
 unreal.AssetToolsHelpers.get_asset_tools().export_assets(["/Game/Textures/T_Logo"], "C:/Exports")
 ```
 
-### Static mesh summary: `mesh_summary`
+### Mesh summary: `mesh_summary`
 
 ```python
-s = unreal.AssetDiscoveryService.mesh_summary("/Game/Foliage/SM_Oak_A")
+s = unreal.AssetDiscoveryService.mesh_summary("/Game/Foliage/SM_Oak_A")   # a StaticMesh or a SkeletalMesh
 s.bounds_min, s.bounds_max              # local box, cm (Approx Size = max - min)
 [(l.triangles, l.vertices, l.screen_size, l.sections) for l in s.lods]   # render LODs (a Nanite mesh: its fallback)
-s.auto_compute_lod_screen_size
-s.nanite, s.nanite_triangles, list(s.nanite_settings)   # settings that differ from defaults: "KeepPercentTriangles=0.500000"
+s.auto_compute_lod_screen_size          # static meshes only
+s.nanite, s.nanite_triangles, s.nanite_vertices
+list(s.nanite_settings)                 # settings that differ from defaults: "KeepPercentTriangles=0.500000"
 [(x.slot, x.material) for x in s.slots]
 s.collision_complexity, s.collision_profile, s.simple_collision    # "UseDefault", "BlockAll", "1 box, 3 convex"
 ```
 
-Over MCP: `call_tool("VibeUE.AssetDiscoveryService", "MeshSummary", {"meshPath": "/Game/..."})`. Screen sizes are the
-render data's (the computed ones while auto compute is on), matching `StaticMeshToolset.GetLodThresholds`. It raises
-for a path that is not a StaticMesh. A foliage type's own settings: `FoliageService.foliage_summary` (foliage skill);
+Over MCP: `call_tool("VibeUE.AssetDiscoveryService", "MeshSummary", {"meshPath": "/Game/..."})`. Screen sizes are
+the default ones, not per-platform overrides: a static mesh's from the render data (the computed ones while auto
+compute is on), matching `StaticMeshToolset.GetLodThresholds`; a skeletal mesh's from its LOD settings. The summary
+first finishes the mesh's build, and its Nanite counts come from the getters behind the asset registry's
+NaniteTriangles / NaniteVertices tags, so they equal those tags once the mesh has finished building (both are 0 with
+Nanite off). For a Nanite Assembly they count every placed copy of each part (a skeletal assembly also its base mesh),
+and the LODs describe the fallback mesh only. For a skeletal mesh the three collision fields are empty (its collision
+is its physics asset). It raises for a path that is neither a StaticMesh nor a SkeletalMesh. A foliage type's own
+settings: `FoliageService.foliage_summary` (foliage skill);
 a material instance's overrides: `MaterialNodeService.material_instance_overrides` (materials skill).
 
 ### Editor State & Content Browser (VibeUE)
