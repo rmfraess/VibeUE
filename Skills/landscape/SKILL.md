@@ -200,6 +200,13 @@ L.set_actor_label("WPLandscape")
   - `analyze_terrain`: `.success` False, reason in `.error_message`. `get_slope_map`: an empty list. Both need
     the area asked for loaded, or every proxy for the whole landscape (`radius <= 0`; both X bounds 0).
   - `find_flat_areas` always needs every proxy: an empty list otherwise, which looks like "none found".
+- **`resize_landscape` needs every proxy loaded too**, and fails without changing anything otherwise. It
+  keeps a streaming landscape split into proxies, with grid cells of about the same size (and a landscape
+  that was never split stays one actor).
+- **`get_landscape_info`**: `resolution_x/y` cover the whole landscape, unloaded proxies included (an unloaded
+  proxy counts as its full grid cell, so a landscape with part-filled edge cells reads a little large);
+  `num_components` counts the loaded components, and `unloaded_proxy_count` says how many proxies are not
+  loaded (when it is above 0, `num_components` is short of the total).
 
 ### 🚨 Save semantics: the dirty list lies — audit with `get_last_landscape_write()` + `git status`
 
@@ -466,7 +473,7 @@ Do this in separate steps:
 | Clearing a World-Partition landscape (parent + streaming proxies) | `ls.delete_landscape(L)` (`LandscapeEditorSubsystem`; raises if any WP proxy is unloaded, so load all first) removes the landscape together with its streaming proxies. **Do NOT `destroy_actor` the proxies yourself** — destroying a proxy while the `LandscapeInfo` still references it crashes the editor (access violation in the Landscape module). With the editor closed, deleting the proxy package files under `__ExternalActors__` is the other safe route. |
 | `ls.add_target_layer(L, ...)`, `ls.get_target_layer_names(L)`, `ls.get_active_edit_layer(L)`, `ls.create_edit_layer(L, ...)`, `ls.get_landscape_component_count(L)` on `LandscapeEditorSubsystem` | Target and edit layers are the Landscape actor's: `L.add_target_layer(name, info)`, `L.get_target_layer_names()`, `L.get_target_layer_info(name)`, `L.set_target_layer_info(name, info)`, `L.get_edit_layers()`, `L.create_edit_layer(name, cls)`. There is no active edit layer or component count call: pass a layer name, e.g. `L.get_edit_layers()[0].get_layer_name()` for the bottom layer of a new landscape |
 | `create_landscape(..., material, 0)` in a World Partition level | Raises "World Partition grid size 0 is out of range": the last argument is components per streaming proxy, 1 to 16 in World Partition (ignored elsewhere); pass 2. World Partition also allows at most 16 components per axis here |
-| `info.component_count_x` / `info.component_count_y` | `info.num_components` is the TOTAL count (e.g. 64 for 8×8) — there are no per-axis fields. It counts the Landscape actor's own components, so it is 0 for a World Partition landscape (components live in its streaming proxies) |
+| `info.component_count_x` / `info.component_count_y` | `info.num_components` is the TOTAL count (e.g. 64 for 8×8), of loaded components when `info.unloaded_proxy_count` is above 0 — there are no per-axis fields |
 | `info.rotation.x` (Rotator) | Rotator fields are `.roll` / `.pitch` / `.yaw` — there is no `.x/.y/.z` on Rotator (only Vector has those) |
 
 ---
