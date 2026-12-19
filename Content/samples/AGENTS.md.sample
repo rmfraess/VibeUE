@@ -396,12 +396,21 @@ When asked to rebuild / relaunch / test, use the project script — not manual `
 - Wait at most 180 seconds; do not poll MCP. Fail if that Editor process exits or the timeout expires.
 - Ignore signal files for other or dead PIDs. The signal only means `RegisterToolsets()` reached its end;
   Python, World, and level readiness remain separate checks.
-- The file is JSON (`signal`, `pid`, `createdUtc`, `sessionStartUtc`, `pluginVersion`, `currentMap`)
-  and is written atomically, so it is complete as soon as it appears. It is re-published on every map
-  open, so `currentMap` (the loaded map's package name, e.g. `/Game/Maps/TrainingPool`) stays fresh —
+- The file is JSON (`signal`, `pid`, `createdUtc`, `sessionStartUtc`, `pluginVersion`, `currentMap`,
+  `currentMapIsTemp`, `mapOpenedSinceStart`, `editorInitialized`, `mcpPort`, `mcpListening`)
+  and is written via `.tmp` then move (complete file, not atomic replacement: a republish deletes the old
+  file first, so retry if briefly missing). It is re-published on every map open, new level, and save of the
+  current editor world that changes its package name (e.g. saving a new level), so `currentMap` (the loaded
+  map's package name, e.g. `/Game/Maps/TrainingPool`) stays fresh —
   gate world edits on it. PIDs get recycled: the launch scripts clear a stale same-PID signal on
   start, but if you launch the Editor yourself, check that `sessionStartUtc` is later than your
   launch time before trusting it.
+- The signal appears before the startup map opens, so `currentMap` first names the never-saved start-up
+  world (`/Temp/Untitled_0`). Wait for `editorInitialized: true` before trusting a `/Temp/` map
+  (`currentMapIsTemp`); then `mapOpenedSinceStart: false` means no map was opened since VibeUE loaded (no
+  startup map, a new level, or after a late load a template map already open before VibeUE loaded). A map
+  load publishes twice; the first snapshot keeps the previous `mapOpenedSinceStart` and is not a load
+  completion guarantee. A field missing = older VibeUE: fall back to the `/Temp/` check.
 
 **Health heartbeat (is the editor alive?):** `Signals/editor-<pid>-health.json` is rewritten every
 ~5s by a background thread and carries `updatedUtc` + `gameThreadStallSeconds`. Epic's MCP endpoint
