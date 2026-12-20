@@ -1,7 +1,7 @@
 ---
 name: viewport
 display_name: Viewport Control
-description: Control the Unreal Editor level viewport — viewport type, view mode, FOV, exposure, clip planes, layout, realtime and off-screen captures. VibeUE's ViewportService owns the setters for exposure/type/layout and the capture paths; FOV, game view, realtime and cinematic-control setters are the editor's LevelEditorSubsystem; camera transform, view-mode setting and viewport/FOV read-back are Epic's EditorAppToolset / SceneCaptureToolset. Use when the user asks to move the editor camera, change the view mode (Lit/Unlit/Wireframe), set FOV/exposure, switch viewport layout, or frame the level for a screenshot.
+description: Control the Unreal Editor level viewport — viewport type, view mode, FOV, exposure, clip planes, layout, realtime and off-screen captures. VibeUE's ViewportService owns the setters for exposure/type/layout and the capture paths; FOV, game view and cinematic-control setters are the editor's LevelEditorSubsystem, while VibeUE's set_realtime sets the realtime flag and reports the override that decides it; camera transform, view-mode setting and viewport/FOV read-back are Epic's EditorAppToolset / SceneCaptureToolset. Use when the user asks to move the editor camera, change the view mode (Lit/Unlit/Wireframe), set FOV/exposure, switch viewport layout, or frame the level for a screenshot.
 vibeue_classes:
   - ViewportService
 unreal_classes:
@@ -42,7 +42,7 @@ half the other lacks. The table in "What moved to the engine" says which is whic
 
 | Method | Description |
 |--------|-------------|
-| `get_viewport_info()` | Get full viewport state (type, camera, FOV, exposure, layout) |
+| `get_viewport_info()` | Get full viewport state (type, camera, FOV, exposure, layout, realtime and the override that decides it) |
 | `set_viewport_type(type)` | Switch perspective/orthographic views |
 | `get_view_mode()` | Get current rendering mode (**the setter is Epic's** — see below) |
 | `set_near_clip_plane(distance)` | Set near clipping plane (-1 = engine default) |
@@ -69,7 +69,7 @@ half the other lacks. The table in "What moved to the engine" says which is whic
 | `set_fov(degrees)` | **Kept**: `ViewportService.set_fov` sets both FOVs and redraws (the native `les.set_level_viewport_fov` sets `ViewFOV` only). ⚠️ PERSISTS into the user's editor settings: snapshot and restore. | `execute_python` / `call_tool` |
 | `set_game_view(enable)` | `les.editor_set_game_view(True, les.get_active_viewport_config_key())` — toggles Game View (hides editor icons) | `execute_python` |
 | `set_allow_cinematic_control(allow)` | `les.set_allows_cinematic_control(False, les.get_active_viewport_config_key())` — lets Sequencer control the viewport camera | `execute_python` |
-| `set_realtime(enable)` | **Kept**: `ViewportService.set_realtime` can force realtime on; the native `les.editor_set_viewport_realtime` only adds or removes an override. | `execute_python` / `call_tool` |
+| `set_realtime(enable)` | **Kept**: `ViewportService.set_realtime` sets the viewport's own (saved) flag; the native `les.editor_set_viewport_realtime` only adds or removes its own override. Neither lifts another system's override, and `set_realtime` returns `False` while one keeps the viewport in the other state (see Realtime Mode below). | `execute_python` / `call_tool` |
 | `set_exposure_game_settings()` | It was only an in-plugin duplicate of `set_exposure(False)`. Use that, or `EditorAppToolset.SetShowFlag("EyeAdaptation", true)` to put auto exposure back. | `execute_python` / `call_tool` |
 
 Earlier moves still in force: `ViewportService` has no `set_camera_location` /
@@ -77,15 +77,16 @@ Earlier moves still in force: `ViewportService` has no `set_camera_location` /
 (`GetCameraTransform` / `SetCameraTransform`, plus `FocusOnActors` to frame actors).
 
 `ViewportService` still owns: viewport type (set), view mode (get), clip planes,
-exposure, camera speed, layout get/set, both capture paths,
-and the editor window state.
+exposure, realtime (set, with the override that decides it), camera speed, layout get/set, both capture
+paths, and the editor window state.
 
 ## Critical Rules
 
-### 🛑 `set_exposure` and the viewport FOV PERSIST — always snapshot and restore
+### 🛑 `set_exposure`, the viewport FOV and `set_realtime` PERSIST — always snapshot and restore
 
-The editor saves the level viewport's FOV and exposure into `EditorPerProjectUserSettings.ini`.
-A script that calls `set_exposure` / `set_level_viewport_fov` and exits leaves the **user's** viewport that way —
+The editor saves the level viewport's FOV, exposure and realtime flag into `EditorPerProjectUserSettings.ini`.
+A script that calls `set_exposure` / `set_level_viewport_fov` / `set_realtime` and exits leaves the **user's**
+viewport that way —
 and it comes back on **every later launch**. A fixed EV100 tuned for a capture (say 12) on a dim
 map turns the Lit viewport black (only selection outlines and spline points stay visible); a
 capture FOV of 73.8 stays forever. Never change them without putting them back:
@@ -257,6 +258,34 @@ removed), or `get_viewport_info().fov`, which still carries it.
 ### 🚨 Realtime Mode vs On-Demand
 
 When realtime is off (`editor_set_viewport_realtime(False, key)`), the viewport only repaints on interaction. All ViewportService methods force a redraw after changes, so this is transparent to Python callers — but be aware users won't see continuous animation/particles until realtime is re-enabled.
+
+**An override decides, not the flag.** `set_realtime` sets the viewport's own flag (the saved one,
+`realtime_base`). While a temporary realtime override is active, the most recent one decides
+`is_realtime` instead, and `set_realtime` removes none. It still writes the flag, so the new value
+takes effect by itself once the override goes. While an override disagrees with the request, it returns
+`False` and logs
+`SetRealtime: base flag set to true, but realtime override '<name>' keeps the viewport non-realtime`.
+An override that agrees with the request (`set_realtime(False)` under `Background Process`) returns `True`.
+`get_viewport_info()` names the override in `realtime_override_message` (`realtime_override` is `True`).
+`True` means the flag and the override agree with the request, not that frames are drawing: frames another
+system requested make `is_realtime` read `True` for a while after `set_realtime(False)`.
+
+```python
+import unreal
+if not unreal.ViewportService.set_realtime(True):
+    info = unreal.ViewportService.get_viewport_info()
+    print("still not realtime:", info.realtime_override_message)   # e.g. "Background Process"
+```
+
+Measured in a private `-RenderOffscreen` editor (UE 5.9.0):
+
+| Override (`realtime_override_message`) | Pushed by | Lift it with |
+|---|---|---|
+| `Background Process` (off) | the editor, every tick while it is unfocused and background throttling is on: an offscreen or unattended editor has it from the first call | `unreal.PerformanceService.set_background_throttling(False)`; gone on the next tick |
+| `Level Editor Subsystem Realtime Override` (off) | `les.editor_set_viewport_realtime(False, key)` | `les.editor_set_viewport_realtime(True, key)`, only while that override is there: with none, the engine logs an ensure (`No realtime override was found`) |
+| `Stats Display` (on) | a stat display (`stat fps`) | the same stat command again |
+
+PIE, Sequencer and some editor modes push overrides of their own (engine source); the same rule applies.
 
 > ⚠️ **Multi-pane read-back caveat:** `get_viewport_info().is_realtime` reflects the *active* pane.
 > In a multi-pane layout (e.g. `FourPanes2x2`) where the active pane isn't the primary, `editor_set_viewport_realtime(True, key)`
@@ -457,7 +486,7 @@ unreal.ViewportService.set_viewport_layout("OnePane")
 
 ```python
 import unreal
-# ⚠️ FOV and exposure persist into the user's editor settings: snapshot first and call
+# ⚠️ FOV, exposure and realtime persist into the user's editor settings: snapshot first and call
 # unreal.ViewportService.restore_viewport_info(info) when the review is over.
 info = unreal.ViewportService.get_viewport_info()
 les = unreal.get_editor_subsystem(unreal.LevelEditorSubsystem)
@@ -467,7 +496,7 @@ unreal.ViewportService.set_viewport_type("perspective")
 les.set_level_viewport_fov(60.0, key)
 les.editor_set_game_view(True, key)
 unreal.ViewportService.set_exposure(True, 1.0)  # Fixed exposure
-les.editor_set_viewport_realtime(True, key)
+unreal.ViewportService.set_realtime(True)  # False while an override keeps it off: see Realtime Mode
 ```
 
 ### Wireframe Debugging
