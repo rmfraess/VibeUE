@@ -73,6 +73,10 @@ map), which runs your script under the same contract (unreal and asyncio importe
 expression is the result, vibeue.run_args() / vibeue.report()) and exits by itself. VibeUE's services
 (unreal.<Name>Service) and every ToolsetRegistry toolset, VibeUE's included, are there (vibeue.exec_tool); what needs
 the editor loop is not: no PIE, no viewport or scene capture, no MCP, and `await` does not let frames pass.
+StaticMeshEditorSubsystem is not there either (get_editor_subsystem returns None). The asset registry does no
+start-up search in this commandlet: call AssetRegistry.scan_paths_synchronous([path], True) before listing a
+plugin's content (list_assets returned nothing for /Niagara/DefaultAssets until then). A World Partition map's
+actors load only through WorldPartitionBlueprintLibrary.load_actors(<guids of get_actor_descs()>).
 Use it for read-only audits and batch asset work; it does not depend on an editor that someone else may close.
 The JSON line carries "mode": "commandlet", "port": null.
 --commandlet --rhi offscreen passes -AllowCommandletRendering -RenderOffscreen instead of -nullrhi: the commandlet
