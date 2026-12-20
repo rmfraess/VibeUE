@@ -1545,6 +1545,15 @@ the PIE world is gone (skipped with stop_on_exit=False), the window settings and
 net-mode settings put back. Raises RuntimeError at once if PIE is already running. A failure
 half-way through enter undoes what was done.
 
+StartPIE waits at most 30 s, warmup included. When that wait runs out after its play session
+exists, its error says so ("PIE is still starting: ..." or "PIE started, but the wait ran out
+..."): the session is kept, StartPIE is not called again, a note says so, and the wait for
+player 0 runs as above; a later failure, timeout or cancellation of enter still sends StopPIE,
+also before the PIE world exists. Any other StartPIE error raises and leaves a running PIE
+alone, since it may not be this call's ("A play session is already running."). Before enter
+returns, PIE, its world and player 0 are checked once more. Tested live for the "PIE started"
+error (after about 30 s); the "still starting" one is tested offline only.
+
 When PIE ends, the engine itself writes the floating window's last size and position to the
 LevelEditorPlaySettings CDO and saves EditorPerProjectUserSettings.ini (PlayLevel.cpp). The
 in-memory settings are put back after that, so the next PIE opens at the old size, but the ini
