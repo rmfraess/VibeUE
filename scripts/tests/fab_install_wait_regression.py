@@ -385,7 +385,7 @@ async def _case_no_log(v, u):
     _reg(u, "L-14")()
     u.record(FAB + "Fab workflow completed for asset L-14")
     out = await _wait(v, "L-14", base, timeout_s=0.5)
-    _check("marker in no log: no_log, nothing read", ("no_log", None), (out["status"], out["log_path"]))
+    _check("marker in no log: no_log, no log selected", ("no_log", None), (out["status"], out["log_path"]))
 
 
 async def _case_pack_on_disk(v, u):
@@ -408,7 +408,8 @@ async def _case_refusals(v, u):
              ("L-13", {"timeout_s": -1}), ("L-13", {"poll_s": 0}), ("L-13", {"save": True, "roots": ["/Game"]}),
              ("L-13", {"save": True, "roots": "/Game/Fab"}), ("L-13", {"save": True, "roots": {"/Game/Fab": 1}}),
              ("L-13", {"save": True, "roots": []}), ("L-13", {"save": "False"}), ("L-13", {"save": 1}),
-             ("L-13", {"save": None}), ("L-13", {"timeout_s": "1"}), ("L-13", {"poll_s": True})]
+             ("L-13", {"save": None}), ("L-13", {"timeout_s": "1"}), ("L-13", {"poll_s": True}),
+             ("L-13", {"roots": ["/Game"]}), ("L-13", {"roots": "/Game/Fab"}), ("L-13", {"roots": []})]   # save=False
     refused = []
     for listing_id, kw in cases:
         u.reads = 0

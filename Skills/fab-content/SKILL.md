@@ -73,8 +73,8 @@ assert out["status"] == "completed" and not problems, out
 
 `wait_for_fab_install` waits for the Fab plugin's own records for exactly that listing id: its registration
 (`Fab workflow registered for asset <id> (<n> in flight)`) after the baseline, then its end (`completed`,
-`cancelled`). Other statuses: `timeout`; `no_log` (no log file of this editor holds the baseline's marker, so
-nothing was read); `log_replaced` (the log was replaced, truncated or overwritten during the wait). It then lists
+`cancelled`). Other statuses: `timeout`; `no_log` (no marker found before the deadline; no log selected);
+`log_replaced` (the log was replaced or truncated, or its marker record overwritten, during the wait). It then lists
 the packages that became dirty since the baseline and, with `save=True` after `completed` only, saves those inside
 `roots` (default `/Game/Fab`) through `safe_save_packages`. `saved_packages` lists only packages verified on disk
 and clean (`deleted_packages` the empty ones saved by deleting their file). Nothing it saw is left unsaved only

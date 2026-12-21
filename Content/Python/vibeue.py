@@ -3286,7 +3286,8 @@ async def wait_for_fab_install(listing_id: str, baseline: dict, *, timeout_s: fl
        `listing_id` and then its end record (records of other ids, copies of the text in other categories, lines
        that are not records, and an end record with no registration after the marker are ignored). The log file
        is pinned when the marker is found (file id, creation time on Windows, the marker's bytes at its offset)
-       and checked on every read: a replaced, truncated or overwritten log ends the wait as "log_replaced";
+       and checked on every read: a log replaced or truncated, or with its marker record overwritten, ends the
+       wait as "log_replaced";
     2. lists the packages dirty now that were not dirty in `baseline` (anything else that became dirty during
        the wait is listed too: do not edit packages while waiting);
     3. with save=True and status "completed" only, saves those of them inside `roots` (default the Fab import
@@ -3305,11 +3306,12 @@ async def wait_for_fab_install(listing_id: str, baseline: dict, *, timeout_s: fl
     save: True or False (a real bool). poll_s: seconds between log reads (a number > 0; capped to the time left).
 
     Arguments are checked before anything is read; TypeError / ValueError otherwise (`roots` as for
-    safe_save_packages, checked only with save=True).
+    safe_save_packages, also with save=False).
 
     Returns {
-      "status": "completed" | "cancelled" | "timeout" | "no_log" (no log file this editor may write holds the
-                marker; nothing was read) | "log_replaced" (the marked log was replaced, truncated or overwritten),
+      "status": "completed" | "cancelled" | "timeout" | "no_log" (no marker found before the deadline; no log
+                selected) | "log_replaced" (the marked log was replaced or truncated, or its marker record was
+                overwritten),
       "log_path": the log read (None for "no_log"),
       "dirty_packages": new dirty packages (sorted),
       "saved_packages": new packages safe_save_packages reported saved AND now on disk and clean ([] without save),
@@ -3344,14 +3346,13 @@ async def wait_for_fab_install(listing_id: str, baseline: dict, *, timeout_s: fl
         raise ValueError("timeout_s must be finite and >= 0, got {!r}".format(timeout_s))
     if not (math.isfinite(poll_s) and poll_s > 0):
         raise ValueError("poll_s must be finite and > 0, got {!r}".format(poll_s))
-    clean_roots = []
+    if isinstance(roots, (str, bytes, dict)):
+        raise ValueError("roots must be a list of folders such as ['/Game/Fab'], got {}".format(
+            type(roots).__name__))
+    clean_roots = [_clean_root(r) for r in roots]
+    if not clean_roots:
+        raise ValueError("roots is empty")
     if save:
-        if isinstance(roots, (str, bytes, dict)):
-            raise ValueError("roots must be a list of folders such as ['/Game/Fab'], got {}".format(
-                type(roots).__name__))
-        clean_roots = [_clean_root(r) for r in roots]
-        if not clean_roots:
-            raise ValueError("roots is empty")
         require_no_pie("wait_for_fab_install(save=True)")
 
     result = {"status": None, "log_path": None, "dirty_packages": [], "saved_packages": [], "deleted_packages": [],
