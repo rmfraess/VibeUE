@@ -1535,8 +1535,10 @@ if ($WaitForReady) {
                 Write-Host "Editor exited (code $code) while waiting for -Map '$Map'." -ForegroundColor Red
                 exit 3
             }
-            Start-Sleep 1
-            $mapWaited++
+            # Never sleep past ReadyMaxSec: 1 s, or the time left when that is less.
+            $step = [Math]::Max(0.0, [Math]::Min(1.0, $ReadyMaxSec - $total.Elapsed.TotalSeconds))
+            Start-Sleep -Milliseconds ([int][Math]::Ceiling($step * 1000))
+            $mapWaited += $step
             $mapState = Get-MapState
             if ($mapState.ReadOk) {
                 $currentMapPkg = $mapState.Map

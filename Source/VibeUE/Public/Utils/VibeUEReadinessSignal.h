@@ -92,6 +92,11 @@ public:
 		const FString& CurrentMap, uint32 McpPort, bool bMcpListening, bool bMapOpenedSinceStart,
 		bool bEditorInitialized);
 
+	/** The earlier signature, kept for existing callers: the payload with `mapOpenedSinceStart` and
+	 *  `editorInitialized` false. */
+	static FString BuildSignalJson(uint32 ProcessId, const FDateTime& SessionStartUtc, const FDateTime& CreatedUtc,
+		const FString& CurrentMap, uint32 McpPort, bool bMcpListening);
+
 	/** Write the signal for this process. Returns false (and logs) if the directory or file write fails. */
 	static bool Publish();
 

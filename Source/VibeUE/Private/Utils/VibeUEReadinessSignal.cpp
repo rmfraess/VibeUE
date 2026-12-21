@@ -142,6 +142,12 @@ FString FVibeUEReadinessSignal::BuildSignalJson(uint32 ProcessId, const FDateTim
 	return Payload;
 }
 
+FString FVibeUEReadinessSignal::BuildSignalJson(uint32 ProcessId, const FDateTime& SessionStartUtc,
+	const FDateTime& CreatedUtc, const FString& CurrentMap, uint32 McpPort, bool bMcpListening)
+{
+	return BuildSignalJson(ProcessId, SessionStartUtc, CreatedUtc, CurrentMap, McpPort, bMcpListening, false, false);
+}
+
 bool FVibeUEReadinessSignal::Publish()
 {
 	const FString SignalsDir = FVibeUEPaths::GetSignalsDir();
