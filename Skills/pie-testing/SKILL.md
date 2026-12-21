@@ -296,11 +296,13 @@ python Plugins/VibeUE/scripts/run_isolated_editor.py --project C:/Proj/Proj.upro
   in the script if you must), and anything waiting for editor frames (`await` is plain asyncio). Also missing:
   `StaticMeshEditorSubsystem` (`get_editor_subsystem` returns None; the class exists): use the mesh's own methods
   (`mesh.get_num_lods()`), and switch Nanite by writing the struct back (`ns = mesh.get_editor_property(
-  "nanite_settings")`, `ns.enabled = True`, `mesh.set_editor_property("nanite_settings", ns)`; it persists once
-  saved). The asset registry does no start-up search (`-run=pythonscript` is not in `CommandletsUsingAR`):
+  "nanite_settings")`, `ns.set_editor_property("enabled", True)`, `mesh.set_editor_property("nanite_settings",
+  ns)`; tested in an editor, and the saved setting read back in a commandlet). The asset registry does no
+  start-up search (`-run=pythonscript` is not in `CommandletsUsingAR`):
   `list_assets` of an engine plugin's content (`/Niagara/DefaultAssets`) returned nothing until
   `unreal.AssetRegistryHelpers.get_asset_registry().scan_paths_synchronous([path], True)`; saved `/Game` content
-  was listed. A World Partition map opened with `load_level` has none of its actors loaded: load them with
+  was listed. After `load_level` of a World Partition map, the spatially loaded fixture actors were absent
+  until explicitly loaded: load them with
   `wpl = unreal.WorldPartitionBlueprintLibrary`, `wpl.load_actors([d.get_editor_property("guid") for d in
   wpl.get_actor_descs()])`. The process
   exits by itself; a hang is killed at `--start-timeout + --timeout`. Measured on a 11k-asset game project beside

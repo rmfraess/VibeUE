@@ -11,8 +11,9 @@ AssetDiscoveryService.mesh_summary, which finishes the build first, is the indep
 
 The cube conversion is deterministic, so the first enable would hit the DDC on any rerun. The first enable therefore
 also writes a per-run Nanite target_minimum_residency_in_kb (part of the DDC key, EngineTypes.cpp:166-185; it only
-sets how much of the mesh stays resident, which a one-page cube always is): the first enable is a miss in every run,
-and the later steps keep that value, so they ask for a combination this run has already built.
+sets how much of the mesh stays resident, which a one-page cube always is). That makes a first-enable DDC hit
+unlikely (a random 20-bit value can repeat across runs); the test checks for a miss. The later steps keep that
+value, so they ask for a combination this run has already built.
 
   engine_ddc_*   per step: Nanite triangles and the number of new "Built Skeletal Mesh" lines in this editor's log.
 

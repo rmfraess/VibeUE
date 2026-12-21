@@ -13,8 +13,8 @@ scripts/run_isolated_editor.py docstring: what a Python commandlet does not have
                             AssetRegistry.scan_paths_synchronous (list_assets itself only waits for a search
                             already running: EditorAssetSubsystem.cpp:51-66). Measured: /Game content is listed,
                             the plugin's is not until the scan.
-        engine_wp_*         load_level of a World Partition map loads none of its actors; get_actor_descs() +
-                            load_actors(guids) loads them.
+        engine_wp_*         after load_level of a World Partition map the spatially loaded fixture actors are
+                            absent until explicitly loaded; get_actor_descs() + load_actors(guids) loads them.
         engine_nanite_*     the nanite_settings written with set_editor_property persisted.
   cleanup(folder)     IN A THIRD fresh process: removes only that folder and its external actor/object folders.
 
@@ -150,7 +150,8 @@ def verify(folder):
     labels_before = _labels(world)
     descs = [d for d in wpl.get_actor_descs() if str(d.get_editor_property("label")) in LABELS]
     guids = [d.get_editor_property("guid") for d in descs]
-    _check(res, "engine_wp: load_level loads none of the map's spatially loaded actors", [], labels_before)
+    _check(res, "engine_wp: after load_level the spatially loaded fixture actors are absent until explicitly "
+           "loaded", [], labels_before)
     _check(res, "engine_wp: get_actor_descs() lists all three", sorted(LABELS),
            sorted(str(d.get_editor_property("label")) for d in descs))
     wpl.load_actors(guids)
