@@ -332,8 +332,9 @@ def next_tick():
     return fut
 ```
 
-`await next_tick()` in a loop then steps exactly one frame per iteration (60 of 60 measured). To wait until N
-frames have passed, compare `unreal.SystemLibrary.get_frame_count()` against its start value between awaits.
+`await next_tick()` in a loop advanced one frame per iteration in the measured runs (resuming in a later frame
+is what is guaranteed). To wait until N frames have passed, compare
+`unreal.SystemLibrary.get_frame_count()` against its start value between awaits.
 A `--commandlet` run does not tick: a registered ticker callback ran 0 times in 1 s, so `next_tick()`
 never resolves there.
 
