@@ -145,8 +145,8 @@ source where marked.
 - **Copy the install option from a search row.** `SearchFabMyLibrary` and `SearchFabListings` rows carry
   `installOptions` (only the installable formats, with `engineVersion` / `distributionMethod`);
   `GetFabListingDetails` has only the `assetFormats` codes (source: `FabToolsetJson.cpp`). Refused before any
-  download: `unreal-engine` without `engineVersion`, a `fileId` with `unreal-engine`, a `fileId` not copied from a
-  `choose-file` answer.
+  download (source only, `FabToolset.cpp`; not run offline): `unreal-engine` without `engineVersion`, a
+  `fileId` with `unreal-engine`, a malformed `fileId` or one not belonging to this format.
 - **Call it through `call_tool`.** `unreal.FabToolset` has no Python method for the tools
   (`install_fab_listing` does not exist): use `await call_tool("FabToolset.FabToolset.InstallFabListing", ...)`.
 - **Not in a commandlet.** A `--commandlet` run skips the Fab plugin's editor start-up (no Fab browser and no
