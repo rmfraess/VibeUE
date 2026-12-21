@@ -304,6 +304,20 @@ class RefusalTest(unittest.TestCase):
                     with contextlib.redirect_stdout(io.StringIO()):
                         self.assertEqual(cvb.main([path]), 64)
 
+    def test_tool_that_cannot_start_is_a_clear_error(self):
+        tools = (["ffmpeg-gone"], ["ffprobe-gone"])
+        for exc, kind, code in ((FileNotFoundError(2, "No such file", "ffprobe-gone"), cvb.FfmpegNotFoundError, 69),
+                                (PermissionError(13, "Access is denied", "ffprobe-gone"), cvb.VideoBandCheckError, 64)):
+            with self.subTest(type(exc).__name__), mock.patch.object(cvb, "_resolve_tools", return_value=tools), \
+                    mock.patch.object(cvb.subprocess, "Popen", side_effect=exc):
+                with self.assertRaises(kind) as ctx:
+                    cvb.check_video_bands("clip.mp4")
+                self.assertIn("could not be started", str(ctx.exception))
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    self.assertEqual(cvb.main(["clip.mp4"]), code)
+                self.assertEqual(json.loads(out.getvalue())["verdict"], "error")
+
     def test_usage_error_is_not_a_band_verdict(self):
         with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as ctx:
             cvb.main([])

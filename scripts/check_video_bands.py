@@ -178,10 +178,16 @@ def _run_tool(cmd: list[str], label: str, timeout: float, on_stdout: Callable[[b
     """Run `cmd`, feeding stdout to `on_stdout` in chunks; return (exit code, stderr tail).
 
     stderr is drained on a thread and only its last STDERR_TAIL bytes are kept; the process is
-    killed after `timeout` seconds (VideoBandCheckError) and always reaped before returning.
+    killed after `timeout` seconds (VideoBandCheckError) and always reaped before returning. A tool that
+    cannot be started raises FfmpegNotFoundError when it is gone, VideoBandCheckError otherwise.
     """
-    proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                            stderr=subprocess.PIPE)
+    try:
+        proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE)
+    except FileNotFoundError as exc:
+        raise FfmpegNotFoundError(f"{label}: {cmd[0]!r} could not be started, it is gone ({exc})") from exc
+    except OSError as exc:
+        raise VideoBandCheckError(f"{label}: {cmd[0]!r} could not be started ({exc})") from exc
     tail = bytearray()
     timed_out = threading.Event()
 
@@ -261,7 +267,8 @@ def check_video_bands(path: str, *, ffmpeg: str | None = None, ffprobe: str | No
                      share of the frame height (width for left/right)
       verdict        "bands", "clean", or "inconclusive" when no frame could be judged
     plus `video`, `analysis_size` and the thresholds used.
-    Raises FfmpegNotFoundError without ffmpeg/ffprobe, VideoBandCheckError for a video that is
+    Raises FfmpegNotFoundError without ffmpeg/ffprobe (also when one is gone by the time it is
+    started), VideoBandCheckError when one cannot be started otherwise or for a video that is
     unreadable, fails to decode, decodes fewer or more frames than its container declares, or
     takes longer than `timeout` seconds in one ffprobe/ffmpeg run.
     """
