@@ -267,6 +267,11 @@ python Plugins/VibeUE/scripts/run_isolated_editor.py --project C:/Proj/Proj.upro
   (`Engine/Binaries/Win64`) the working directory at start-up, so `--args data=in/x.json` looks for
   `Engine/Binaries/Win64/in/x.json`, not in your folder. `--script` is made absolute by the runner;
   `unreal.Paths.launch_dir()` is the run folder.
+- **Killing the runner ends its editor (Windows).** The editor is created in a job object that only the runner holds,
+  so a runner that is terminated, at launch too, leaves no editor behind. Processes the editor started (a shared
+  `zenserver`) are not in the job. Where Windows refuses the job (a restrictive job around the runner), the run goes on
+  and a `warning:` line on stderr says what is not covered. Then, and on other systems, check for a leftover editor
+  yourself.
 - **Resource limits (opt-in).** `--timeout` alone lets a script that leaks memory grow the editor until the machine
   pages, and a hung script hold it for the whole timeout. `--max-private-gb GB` kills the editor (only its own
   process tree) when its private memory (commit charge) goes above GB, from launch until the script returns

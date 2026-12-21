@@ -116,8 +116,8 @@ gone — 5.9 covers every source it had, including the UMG HUD it was built for.
 **VibeUE services (call from Python inside `execute_python`):** `unreal.<Name>Service.<method>()`
 — StateTree, AnimSequence, Landscape(+Material), AnimMontage, AnimGraph, Input, Skeleton,
 UVMapping, NiagaraScratchPad, Blueprint (+BlueprintGraph via BlueprintService), MapBlockout,
-CustomizableObject, Viewport, Foliage, Widget, RuntimeVirtualTexture, Actor,
-NiagaraEmitter, AssetDiscovery, Blackboard, EnvQuery, GameplayTag, MaterialNode, PythonTools,
+Viewport, Foliage, Widget, RuntimeVirtualTexture, Actor,
+NiagaraEmitter, AssetDiscovery, Blackboard, EnvQuery, MaterialNode, PythonTools,
 BehaviorTree, Workflow (`get_environment` only), **Performance** (`analyse`,
 standalone capture, background throttling), **PIEActor**
 (`unreal.PIEActorService.spawn_actor(...)` -- spawn/destroy transient actors in a running PIE world).
@@ -342,9 +342,12 @@ unreal.PerformanceService.set_background_throttling(False)   # full rate while u
 unreal.PerformanceService.set_background_throttling(True)    # restore when done
 ```
 To drive gameplay in PIE without OS focus or input-asset remapping, call Epic's
-`InputToolset.ApplyInput` with `Entries` and `DurationSeconds`: each entry sets exactly one of
-`Action` or legacy `Key`, and a nonzero `Value` (X/Y/Z for actions, X for keys). A zero duration is
-a one-tick tap; a positive duration holds then releases. The asynchronous call completes on release.
+`InputToolset.ApplyInput` with a single `request` object wrapping `entries` and `durationSeconds`
+(plus optional `world` from `SceneCaptureToolset.ListWorlds`): each entry sets exactly one of
+`action` (`{"refPath": ...}`) or legacy `key` (`{"keyName": ...}`), and a nonzero `value`
+(`{"x": ..., "y": ..., "z": ...}`). A zero duration is a one-tick tap; a positive duration holds then
+releases. The asynchronous call completes on release. (UE 5.9 previews took `entries`/`durationSeconds`
+at the top level; 5.9.0 wraps them in `request`.)
 For an indefinite Enhanced Input hold, use `unreal.EnhancedInputLocalPlayerSubsystem` continuous
 injection APIs and release it explicitly. The tool selects a local player automatically; it has no
 `pie_instance` parameter. Verify gameplay state after input.

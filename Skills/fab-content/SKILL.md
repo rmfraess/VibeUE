@@ -62,10 +62,15 @@ From a script the image is base64 in the result (`sheet["sheet"]["data"]`): pass
 file with your image viewer / file-reading tool. Then install the pick:
 
 ```python
+import json
 import vibeue
-opt = row["installOptions"][0]   # prefer assetFormat "unreal-engine"
+opt = dict(row["installOptions"][0])   # prefer assetFormat "unreal-engine"
 b = vibeue.fab_install_baseline()   # right before the install: dirty packages + a marker in this editor's log
-await call_tool("FabToolset.FabToolset.InstallFabListing", listingId=row["listingId"], title=row["title"], **opt)
+res = json.loads(await call_tool("FabToolset.FabToolset.InstallFabListing", listingId=row["listingId"], title=row["title"], **opt))
+if res["status"] == "choose-file":
+    # nothing was downloaded: show the names, let the user choose, then run again with opt["fileId"]
+    raise RuntimeError([(f["fileName"], f["fileId"]) for f in res["files"]])
+assert res["status"] in ("handed-to-editor", "already-in-progress"), res   # e.g. "browser-opened": no editor install to wait for
 out = await vibeue.wait_for_fab_install(row["listingId"], b, timeout_s=900, save=True)
 problems = {k: out[k] for k in ("save_error", "outside_roots", "missing_on_disk", "unsaved") if out[k]}
 assert out["status"] == "completed" and not problems, out
@@ -82,9 +87,10 @@ again (saving a Nanite static mesh sets the Nanite usage flag on its material in
 (`deleted_packages` the empty ones saved by deleting their file). Nothing it saw is left unsaved only
 when the status is `completed` and `save_error`, `outside_roots`, `missing_on_disk` and `unsaved` are all empty.
 Limits: it sees only packages that became dirty, so files an install writes straight to disk are not listed (an
-asset pack; the parent materials a Megascans import copies with autosave, `QuixelImportWorkflow.cpp`); do not
-edit assets while it waits, since anything dirtied meanwhile is counted as the install's; and it was tested with
-stand-in log records, not against a real Fab install.
+asset pack; parent materials copied with autosave by a Megascans import, `QuixelImportWorkflow.cpp`); do not
+edit assets while it waits, since anything dirtied meanwhile is counted as the install's (matching by
+`listingId` does not separate unrelated edits made during the wait). Verified against a live Megascans glTF
+install (multi-pass save held across a restart); still verify the final assets on disk.
 
 and once it has landed (see below) look at what came in:
 
@@ -155,11 +161,19 @@ source where marked.
   sign-in set-up, source: `FabModule.cpp`; its log has no `LogFab: Plugin initialized`). The toolset is still
   registered there and refuses bad arguments the same way, but search and install need a full editor with a
   signed-in account.
-- **A Megascans import also saves parent materials** (source: `QuixelImportWorkflow.cpp`, not run here): when
+- **Free listings install without being in the user's library.** `InstallFabListing` accepts free listings
+  returned by `SearchFabListings` directly (no need to add them to the library first). Exception: a
+  `limitedTimeFree` listing must be added to the library first.
+- **Megascans non-Unreal builds need `fileId` and land under `/Game/Fab/Megascans/3D/`.** Calling
+  `InstallFabListing` for a multi-file `gltf` / `glb` / `fbx` / `converted-files` listing without `fileId`
+  answers `choose-file` and installs nothing; call again with the chosen `fileId`. There is no destination
+  folder parameter.
+- **A Megascans import also saves parent materials when missing** (source: `QuixelImportWorkflow.cpp`): when
   `Content/Fab/Materials` does not exist, the import first copies Fab's parent materials there and saves them
-  (`AdvancedCopyPackages` with force-autosave), then records them in the Megascans settings config. The asset
-  itself goes to `/Game/Fab/Megascans/<type>/<name>_<id>/<tier>`. Check for `Content/Fab/Materials` before an
-  import that must write nothing else.
+  (`AdvancedCopyPackages` with force-autosave), then records them in the Megascans settings config; some
+  Megascans glTF imports reference plugin content directly (e.g. `/Fab/Materials/Standard/M_MS_Base`) and write
+  nothing outside `Content/Fab`. The asset itself goes to `/Game/Fab/Megascans/<type>/<name>_<id>/<tier>`.
+  Check for `Content/Fab/Materials` before an import that must write nothing else.
 
 ## Rules
 

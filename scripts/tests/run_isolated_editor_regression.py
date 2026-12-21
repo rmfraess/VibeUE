@@ -43,6 +43,11 @@ killed (stalled, exit 2); an ordinary script, a slow task and an awaiting script
 Paths in --args (in the --commandlet checks): run from another folder (with a relative --project), a relative path
 resolves in the engine's Binaries folder (the working directory) and an absolute one with spaces arrives intact; the
 --args help and relative --project handling are checked with no editor (in --scan-only).
+
+The runner's own path (#809, in the --commandlet checks): a copy of the scripts in a folder with spaces and names that
+read as escapes after a backslash (\runs, \new, \7z) runs a script beside it; the command line is checked with no editor.
+
+A hard-killed runner and its editor: runner_kill_regression.py.
 """
 
 import argparse
@@ -372,8 +377,11 @@ def check(name, expected, actual):
     sys.stdout.flush()
 
 
-def run(project, script, extra, folder, cwd=None):
-    cmd = [sys.executable, "-I", RUNNER, "--project", os.path.abspath(project),
+def run(project, script, extra, folder, cwd=None, runner=RUNNER, text=None):
+    if text is not None:
+        with open(os.path.join(folder, script), "w", encoding="utf-8") as handle:
+            handle.write(text)
+    cmd = [sys.executable, "-I", runner, "--project", os.path.abspath(project),
            "--script", os.path.join(folder, script)] + extra
     proc = subprocess.run(cmd, capture_output=True, timeout=1800, cwd=cwd)
     lines = [line for line in proc.stdout.decode("utf-8", "replace").splitlines() if line.strip()]
@@ -408,15 +416,15 @@ def commandlet_crlf_unit_checks():
     class Proc(object):
         pid = 0x7FFFFFF1
 
-        def __init__(self, command, **kwargs):
+        def __init__(self, command, *args):
             pass
 
         def poll(self):
             return 0
 
     folder = tempfile.mkdtemp(prefix="crlf-")
-    real_popen = runner.subprocess.Popen
-    runner.subprocess.Popen = Proc
+    real_start = runner.start_editor
+    runner.start_editor = lambda *args: (Proc(*args), None)
     try:
         args = runner.parse_args(["--project", os.path.join(folder, "Host.uproject"),
                                   "--commandlet", "--exec", source, "--runs-dir", os.path.join(folder, "runs")])
@@ -433,8 +441,64 @@ def commandlet_crlf_unit_checks():
         check("commandlet --exec CRLF: inline script keeps single CRLF (no \\r\\r\\n)",
               source.encode("utf-8"), "raised {}: {}".format(type(exc).__name__, exc))
     finally:
-        runner.subprocess.Popen = real_popen
+        runner.start_editor = real_start
         shutil.rmtree(folder, ignore_errors=True)
+
+
+ESCAPES = os.path.join("vibe ue", "runs", "new", "7z")     # spaces, then \r, \n and \7 once joined on Windows
+
+
+def script_path_unit_checks():
+    """-script= holds the entry script's path with forward slashes: the engine unescapes it when it is quoted (#809)."""
+    import run_isolated_editor as runner
+    commands = []
+
+    class Proc(object):
+        pid = 0x7FFFFFF1
+
+        def __init__(self, command, *args):
+            commands.append(command if isinstance(command, str) else " ".join(command))
+
+        def poll(self):
+            return 0
+
+    folder = tempfile.mkdtemp(prefix="path-")
+    real = runner.start_editor, runner.COMMANDLET_ENTRY
+    runner.start_editor = lambda *args: (Proc(*args), None)
+    runner.COMMANDLET_ENTRY = os.path.join(folder, ESCAPES, "commandlet_entry.py")
+    try:
+        args = runner.parse_args(["--project", os.path.join(folder, "Host.uproject"),
+                                  "--commandlet", "--exec", "1", "--runs-dir", os.path.join(folder, "runs")])
+        run_obj = runner.Run(args, os.path.join(folder, "Host.uproject"), folder)
+        try:
+            run_obj.launch()
+        finally:
+            run_obj.cleanup()
+        value = commands[0].split("-script=", 1)[1].split("commandlet_entry.py", 1)[0]
+        check("commandlet entry path with spaces: no backslash for the engine to unescape", (False, True),
+              ("\\" in value, value.endswith("vibe ue/runs/new/7z/")))
+    finally:
+        runner.start_editor, runner.COMMANDLET_ENTRY = real
+        shutil.rmtree(folder, ignore_errors=True)
+
+
+def script_path_checks(project, priority):
+    """The runner itself in a folder with spaces, live: --commandlet runs a script beside it (#809)."""
+    top = tempfile.mkdtemp(prefix="path-")
+    folder = os.path.join(top, ESCAPES)
+    os.makedirs(folder)
+    try:
+        for name in ("run_isolated_editor.py", "vibeue_client.py", "commandlet_entry.py"):
+            shutil.copy2(os.path.join(os.path.dirname(RUNNER), name), folder)
+        code, out = run(project, "ok.py", ["--commandlet", "--priority", priority, "--timeout", "300"], folder,
+                        runner=os.path.join(folder, "run_isolated_editor.py"),
+                        text="import unreal\n{'file': __file__}\n")
+        check("commandlet from a folder with spaces and \\runs\\new\\7z: exit 0, the script ran",
+              (0, "ok", {"file": os.path.join(folder, "ok.py")}), (code, out.get("status"), out.get("result")))
+        if code:
+            print("     {}".format(out.get("error") or out))
+    finally:
+        shutil.rmtree(top, ignore_errors=True)
 
 
 def commandlet_crlf_checks(project, priority):
@@ -459,6 +523,7 @@ def commandlet_crlf_checks(project, priority):
 def scan_checks():
     """The log scan alone, on a fixed text: no editor."""
     commandlet_crlf_unit_checks()
+    script_path_unit_checks()
     try:
         import run_isolated_editor as runner
         scan = runner.save_failures_in_log
@@ -1110,7 +1175,7 @@ def rhi_unit_checks():
     class Proc(object):
         pid = 0x7FFFFFF0
 
-        def __init__(self, command, **kwargs):
+        def __init__(self, command, *args):
             launched.append(command)
 
         def poll(self):
@@ -1126,8 +1191,9 @@ def rhi_unit_checks():
             pass
 
     folder = tempfile.mkdtemp(prefix="rhi-")
-    real = runner.subprocess.Popen, runner.choose_port
-    runner.subprocess.Popen, runner.choose_port = Proc, lambda *args: Lock()
+    real = runner.start_editor, runner.choose_port
+    runner.start_editor = lambda *args: (Proc(*args), None)
+    runner.choose_port = lambda *args: Lock()
     try:
         for extra, mode, switches in cases:
             label = " ".join(extra) or "editor default"
@@ -1148,7 +1214,7 @@ def rhi_unit_checks():
                 got = "raised {}: {}".format(type(exc).__name__, exc)
             check("rhi: {}: mode and renderer switches".format(label), (mode, mode, switches), got)
     finally:
-        runner.subprocess.Popen, runner.choose_port = real
+        runner.start_editor, runner.choose_port = real
         shutil.rmtree(folder, ignore_errors=True)
 
 
@@ -1291,6 +1357,7 @@ def commandlet_checks(project, priority, folder):
     check("commandlet ok: process gone", False, vibeue_client.pid_alive(ok.get("pid")))
     print("     timings {}".format(ok.get("timings")))
     commandlet_crlf_checks(project, priority)
+    script_path_checks(project, priority)
 
     code, raised = run(project, "raise.py", common + ["--timeout", "300"], folder)
     error = raised.get("error", "")
@@ -1401,6 +1468,8 @@ def main():
     only.add_argument("--scan-only", action="store_true", help="only the offline log-scan checks (no editor)")
     only.add_argument("--commandlet-only", action="store_true",
                         help="only the --commandlet checks (no editor is started; under a minute when warm)")
+    only.add_argument("--runner-only", action="store_true",
+                      help="only the runner's own path check (the offline ones first; one commandlet)")
     only.add_argument("--log-errors-only", action="store_true",
                       help="only the log_errors checks (offline ones first; editor runs use --rhi)")
     only.add_argument("--limits-only", action="store_true",
@@ -1430,9 +1499,11 @@ def main():
         print("{} passed, {} failed".format(RESULTS.count(True), failed))
         return 1 if failed else 0
     rhi_unit_checks()
-    if args.scan_only or args.commandlet_only:
+    if args.scan_only or args.commandlet_only or args.runner_only:
         if args.commandlet_only:
             commandlet_checks(args.project, args.priority, folder)
+        elif args.runner_only:
+            script_path_checks(args.project, args.priority)
         shutil.rmtree(folder, ignore_errors=True)
         failed = RESULTS.count(False)
         print("{} passed, {} failed".format(RESULTS.count(True), failed))

@@ -203,7 +203,9 @@ def get_toolset_schema(toolset_name)
 Full JSON schema (as a dict) for one toolset, looked up by its namespaced NAME string.
 
 Accepts 'EditorToolset.EditorAppToolset' style names (the same string execute_tool takes);
-falls back to a case-insensitive suffix match so 'EditorAppToolset' also resolves.
+falls back to a case-insensitive suffix match so 'EditorAppToolset' also resolves. The full
+name is much faster: anything else reads the schemas of every toolset. Raises KeyError for an
+unknown toolset, ValueError when the registry's schema for the full name is malformed.
 ```
 
 ### exec_tool
@@ -1403,9 +1405,10 @@ This helper (opt-in; needs a top-level `await`, as in scripts run by run_isolate
 4. checks each new package on disk and in memory, and reports as saved only what it verified.
 
 It sees ONLY packages that became dirty since the baseline. Files an install writes straight to disk are not
-listed: an asset pack's files, and the parent materials a Megascans import copies with autosave
-(QuixelImportWorkflow.cpp, AdvancedCopyPackages with bForceAutosave=true). Tested against stand-in records
-written to the log, not against a real Fab install (that needs a signed-in account and the network).
+listed: an asset pack's files, and the parent materials a Megascans import copies with autosave when they are
+missing (QuixelImportWorkflow.cpp, AdvancedCopyPackages with bForceAutosave=true). Verified with a real Megascans
+glTF install (5 of 5 packages saved in 2 passes, loaded clean after a restart); the other formats and an asset
+pack only with stand-in log records.
 
 listing_id: the `listingId` passed to InstallFabListing (compared exactly).
 baseline: fab_install_baseline(), taken before the install call.

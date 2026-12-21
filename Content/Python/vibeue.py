@@ -156,12 +156,57 @@ def list_toolset_names():
     return names
 
 
+def _registered_schema(toolset_name):
+    """Schema of the toolset registered under exactly this name, or None when it cannot be asked for alone: no such
+    name, its class not found, nothing to advertise (an empty reply), or the class registered under another name.
+    Raises ValueError for a reply that is not a toolset schema.
+
+    get_all_toolset_json_schemas() serialises every toolset (0.2-0.4 s), the class call only one. Nothing is
+    kept between calls: the registry answers for whatever is registered under the class's name now, with its current
+    filters, so a toolset registered, removed or reloaded since the last call needs no invalidation (scripts cannot
+    see the registry's change event)."""
+    if not unreal.ToolsetRegistry.is_toolset_registered(toolset_name):
+        return None
+    module, _, name = toolset_name.rpartition(".")
+    # GetToolsetClassName (FunctionLibraryToolset.cpp): /Script/<Module>.<Class>, or <python module>.<class>.
+    cls = unreal.find_object(None, "/Script/" + toolset_name) if module and "." not in module else None
+    if cls is None:
+        cls = getattr(sys.modules.get(module), name, None)
+        cls = cls.static_class() if isinstance(cls, type) and issubclass(cls, unreal.Object) else None
+    if cls is None:
+        return None
+    raw = unreal.ToolsetRegistry.get_toolset_json_schema(cls)
+    if not raw:
+        return None
+    parsed = _parse_schema_entry(raw)
+    problem = None
+    if parsed is None:
+        problem = "not a JSON object"
+    elif not isinstance(parsed.get("name"), str):
+        problem = "no name"
+    elif parsed["name"].lower() != toolset_name.lower():
+        return None
+    elif not isinstance(parsed.get("tools"), list):
+        problem = "no tools list"
+    elif not all(isinstance(t, dict) and isinstance(t.get("name"), str) for t in parsed["tools"]):
+        problem = "a tool that is not an object with a name"
+    if problem:
+        raise ValueError("Toolset '{}': its registered schema is malformed ({}): {}".format(
+            toolset_name, problem, str(raw)[:200]))
+    return parsed
+
+
 def get_toolset_schema(toolset_name):
     """Full JSON schema (as a dict) for one toolset, looked up by its namespaced NAME string.
 
     Accepts 'EditorToolset.EditorAppToolset' style names (the same string execute_tool takes);
-    falls back to a case-insensitive suffix match so 'EditorAppToolset' also resolves.
+    falls back to a case-insensitive suffix match so 'EditorAppToolset' also resolves. The full
+    name is much faster: anything else reads the schemas of every toolset. Raises KeyError for an
+    unknown toolset, ValueError when the registry's schema for the full name is malformed.
     """
+    parsed = _registered_schema(toolset_name)
+    if parsed is not None:
+        return parsed
     fallback = None
     wanted = toolset_name.lower()
     for parsed in _all_schema_entries():
@@ -3302,9 +3347,10 @@ async def wait_for_fab_install(listing_id: str, baseline: dict, *, timeout_s: fl
     4. checks each new package on disk and in memory, and reports as saved only what it verified.
 
     It sees ONLY packages that became dirty since the baseline. Files an install writes straight to disk are not
-    listed: an asset pack's files, and the parent materials a Megascans import copies with autosave
-    (QuixelImportWorkflow.cpp, AdvancedCopyPackages with bForceAutosave=true). Tested against stand-in records
-    written to the log, not against a real Fab install (that needs a signed-in account and the network).
+    listed: an asset pack's files, and the parent materials a Megascans import copies with autosave when they are
+    missing (QuixelImportWorkflow.cpp, AdvancedCopyPackages with bForceAutosave=true). Verified with a real Megascans
+    glTF install (5 of 5 packages saved in 2 passes, loaded clean after a restart); the other formats and an asset
+    pack only with stand-in log records.
 
     listing_id: the `listingId` passed to InstallFabListing (compared exactly).
     baseline: fab_install_baseline(), taken before the install call.

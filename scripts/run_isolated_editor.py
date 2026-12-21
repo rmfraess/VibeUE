@@ -32,6 +32,9 @@ What a run does:
 5. Asks the editor to quit (vibeue.quit_editor(discard=True): a private editor's unsaved packages are
    thrown away; save what you need in the script), kills it if it does not go within --quit-wait seconds,
    copies any crash folder into the run folder, and deletes the UserDir unless --keep-userdir.
+   On Windows the editor also ends when this runner is killed: it is created in a job object that only the runner
+   holds. A process the editor started is not in the job, since other editors may share it (zenserver). Where Windows
+   refuses the job, the run goes on without this and says so on stderr when it launches (and in "notes").
 6. Prints ONE JSON line on stdout: {"status", "exit_code", "result", "report", "error", "run_dir", "log",
    "save_failures", "log_errors", "port", "pid", "timings", ...}. Progress goes to stderr.
 
@@ -394,6 +397,191 @@ class ProcessMemory(object):
             self.handle = None
 
 
+class JobProcess(object):
+    """A process KillOnCloseJob.start() created: the part of subprocess.Popen this runner uses."""
+
+    def __init__(self, kernel32, handle, pid):
+        self.kernel32, self.handle, self.pid = kernel32, handle, pid
+        self.returncode = None
+
+    def poll(self):
+        try:
+            return self.wait(0)
+        except subprocess.TimeoutExpired:
+            return None
+
+    def wait(self, timeout=None):
+        import ctypes
+        if self.returncode is None:
+            waited = self.kernel32.WaitForSingleObject(
+                self.handle, 0xFFFFFFFF if timeout is None else min(max(0, int(timeout * 1000)), 0xFFFFFFFE))
+            if waited == 0x102:         # WAIT_TIMEOUT
+                raise subprocess.TimeoutExpired("pid {}".format(self.pid), timeout)
+            code = ctypes.c_uint32()
+            if waited or not self.kernel32.GetExitCodeProcess(self.handle, ctypes.byref(code)):
+                raise ctypes.WinError(ctypes.get_last_error())
+            self.returncode = code.value
+        return self.returncode
+
+    def __del__(self):
+        if self.handle:
+            self.kernel32.CloseHandle(self.handle)
+            self.handle = None
+
+
+class KillOnCloseJob(object):
+    """Windows job object that ends one process when this process ends, however it ends (TerminateProcess included):
+    Windows closes our only handle to the job, and JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE does the rest.
+
+    start() creates the process inside the job, so there is no moment at which it runs outside; assign() adds one
+    that already runs. Both raise OSError. SILENT_BREAKAWAY_OK keeps processes the editor starts out of this job: a
+    zenserver it started serves other editors too. Shader compile workers exit by themselves once their editor is
+    gone. A job this runner is itself in still holds the editor (jobs nest); nothing here breaks away from it."""
+
+    def __init__(self):
+        import ctypes
+        from ctypes import wintypes
+
+        class Limits(ctypes.Structure):       # JOBOBJECT_EXTENDED_LIMIT_INFORMATION, its nested structs flattened
+            _fields_ = [("PerProcessUserTimeLimit", ctypes.c_int64), ("PerJobUserTimeLimit", ctypes.c_int64),
+                        ("LimitFlags", wintypes.DWORD), ("MinimumWorkingSetSize", ctypes.c_size_t),
+                        ("MaximumWorkingSetSize", ctypes.c_size_t), ("ActiveProcessLimit", wintypes.DWORD),
+                        ("Affinity", ctypes.c_size_t), ("PriorityClass", wintypes.DWORD),
+                        ("SchedulingClass", wintypes.DWORD), ("IoInfo", ctypes.c_uint64 * 6),
+                        ("ProcessMemoryLimit", ctypes.c_size_t), ("JobMemoryLimit", ctypes.c_size_t),
+                        ("PeakProcessMemoryUsed", ctypes.c_size_t), ("PeakJobMemoryUsed", ctypes.c_size_t)]
+
+        kernel32 = self.kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        handle, dword, pointer = wintypes.HANDLE, wintypes.DWORD, ctypes.c_void_p
+        for name, result, arguments in (
+                ("CreateJobObjectW", handle, (pointer, wintypes.LPCWSTR)),
+                ("OpenProcess", handle, (dword, wintypes.BOOL, dword)),
+                ("SetInformationJobObject", wintypes.BOOL, (handle, ctypes.c_int, pointer, dword)),
+                ("AssignProcessToJobObject", wintypes.BOOL, (handle, handle)),
+                ("CloseHandle", wintypes.BOOL, (handle,)),
+                ("WaitForSingleObject", dword, (handle, dword)),
+                ("GetExitCodeProcess", wintypes.BOOL, (handle, pointer)),
+                ("InitializeProcThreadAttributeList", wintypes.BOOL, (pointer, dword, dword, pointer)),
+                ("UpdateProcThreadAttribute", wintypes.BOOL,
+                 (pointer, dword, ctypes.c_size_t, pointer, ctypes.c_size_t, pointer, pointer)),
+                ("DeleteProcThreadAttributeList", None, (pointer,)),
+                ("CreateProcessW", wintypes.BOOL, (wintypes.LPCWSTR, pointer, pointer, pointer, wintypes.BOOL, dword,
+                                                   pointer, wintypes.LPCWSTR, pointer, pointer))):
+            function = getattr(kernel32, name)
+            function.restype, function.argtypes = result, arguments
+        self.handle = kernel32.CreateJobObjectW(None, None) or None      # not inheritable: no child keeps it open
+        self._check(self.handle)
+        limits = Limits(LimitFlags=0x2000 | 0x1000)     # KILL_ON_JOB_CLOSE | SILENT_BREAKAWAY_OK
+        self._check(kernel32.SetInformationJobObject(self.handle, 9, ctypes.byref(limits), ctypes.sizeof(limits)))
+
+    @staticmethod
+    def _check(ok):
+        if not ok:
+            import ctypes
+            raise ctypes.WinError(ctypes.get_last_error())
+
+    def start(self, command, env, cwd, creationflags):
+        """JobProcess running the `command` line inside the job from its creation, its stdio on NUL.
+
+        subprocess.Popen cannot do this: its lpAttributeList takes a handle_list only. The rest is as Popen does it."""
+        import ctypes
+        import msvcrt
+        from ctypes import wintypes
+
+        class StartupInfoEx(ctypes.Structure):       # STARTUPINFOEXW, its STARTUPINFOW flattened
+            _fields_ = [("cb", wintypes.DWORD), ("lpReserved", wintypes.LPWSTR), ("lpDesktop", wintypes.LPWSTR),
+                        ("lpTitle", wintypes.LPWSTR)] + [
+                (name, wintypes.DWORD) for name in ("dwX", "dwY", "dwXSize", "dwYSize", "dwXCountChars",
+                                                    "dwYCountChars", "dwFillAttribute", "dwFlags")] + [
+                ("wShowWindow", wintypes.WORD), ("cbReserved2", wintypes.WORD), ("lpReserved2", ctypes.c_void_p),
+                ("hStdInput", wintypes.HANDLE), ("hStdOutput", wintypes.HANDLE), ("hStdError", wintypes.HANDLE),
+                ("lpAttributeList", ctypes.c_void_p)]
+
+        class ProcessInfo(ctypes.Structure):         # PROCESS_INFORMATION
+            _fields_ = [("hProcess", wintypes.HANDLE), ("hThread", wintypes.HANDLE),
+                        ("dwProcessId", wintypes.DWORD), ("dwThreadId", wintypes.DWORD)]
+
+        kernel32 = self.kernel32
+        size = ctypes.c_size_t()
+        kernel32.InitializeProcThreadAttributeList(None, 2, 0, ctypes.byref(size))      # fails, and sets size
+        attributes = ctypes.create_string_buffer(size.value)
+        self._check(kernel32.InitializeProcThreadAttributeList(attributes, 2, 0, ctypes.byref(size)))
+        nul = None
+        try:
+            nul = os.open(os.devnull, os.O_RDWR)
+            std = msvcrt.get_osfhandle(nul)
+            os.set_handle_inheritable(std, True)
+            # Only the listed handle is inherited. Both values must outlive CreateProcessW.
+            inherited, jobs = wintypes.HANDLE(std), wintypes.HANDLE(self.handle)
+            for attribute, value in ((0x20002, inherited), (0x2000D, jobs)):    # ..._HANDLE_LIST, ..._JOB_LIST
+                self._check(kernel32.UpdateProcThreadAttribute(attributes, 0, attribute, ctypes.byref(value),
+                                                               ctypes.sizeof(value), None, None))
+            startup = StartupInfoEx(cb=ctypes.sizeof(StartupInfoEx), dwFlags=0x100,      # STARTF_USESTDHANDLES
+                                    hStdInput=std, hStdOutput=std, hStdError=std,
+                                    lpAttributeList=ctypes.addressof(attributes))
+            block = "".join("{}={}\0".format(*item) for item in sorted(env.items(), key=lambda kv: kv[0].upper()))
+            line, block = ctypes.create_unicode_buffer(command), ctypes.create_unicode_buffer(block)
+            info = ProcessInfo()
+            self._check(kernel32.CreateProcessW(
+                None, line, None, None, True, creationflags | 0x80000 | 0x400,   # EXTENDED_STARTUPINFO, UNICODE_ENV
+                block, cwd, ctypes.byref(startup), ctypes.byref(info)))
+            kernel32.CloseHandle(info.hThread)
+            return JobProcess(kernel32, info.hProcess, info.dwProcessId)
+        finally:
+            kernel32.DeleteProcThreadAttributeList(attributes)
+            if nul is not None:
+                os.close(nul)
+
+    def assign(self, pid):
+        """Add a running process to the job."""
+        process = self.kernel32.OpenProcess(0x0101, False, int(pid)) or None   # PROCESS_SET_QUOTA | _TERMINATE
+        self._check(process)
+        try:
+            self._check(self.kernel32.AssignProcessToJobObject(self.handle, process))
+        finally:
+            self.kernel32.CloseHandle(process)
+
+    def close(self):
+        """Close the job, which ends the process if it still runs."""
+        if self.handle:
+            self.kernel32.CloseHandle(self.handle)
+            self.handle = None
+
+
+def start_editor(command, env, cwd, creationflags, warn):
+    """(process, its KillOnCloseJob or None): the editor, created inside the job on Windows.
+
+    Where Windows refuses that (a restrictive job around this runner, or before Windows 10) the editor starts the
+    plain way and is added to the job afterwards, if it can be. warn(text) says at once what is then not covered."""
+    stdio = {"stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
+    if os.name != "nt":
+        return subprocess.Popen(command, env=env, cwd=cwd, start_new_session=True, **stdio), None
+    job = None
+    try:
+        job = KillOnCloseJob()
+        return job.start(command, env, cwd, creationflags), job
+    except FileNotFoundError:
+        if job is not None:
+            job.close()
+        raise                   # no such editor: nothing to do with the job
+    except OSError as exc:
+        warn("the editor cannot be created in a job object ({}): if this runner is killed while it launches the "
+             "editor, the editor is left running".format(exc))
+    proc = subprocess.Popen(command, env=env, cwd=cwd, creationflags=creationflags, **stdio)
+    reason = "none could be made"
+    if job is not None:
+        try:
+            job.assign(proc.pid)
+            return proc, job
+        except OSError as exc:
+            reason = exc
+            job.close()
+    if proc.poll() is None:
+        warn("no job object holds editor pid {} ({}): it is left running if this runner is killed".format(
+            proc.pid, reason))
+    return proc, None
+
+
 def stall_seconds(sample, max_stall, pid, age_s, script_s):
     """The game-thread stall a health sample shows, when it reaches max_stall; else None.
 
@@ -701,6 +889,7 @@ class Run(object):
         self.report_path = os.path.join(self.run_dir, "report.json")
         self.started_iso = _now()
         self.proc = None
+        self.job = None
         self.port_lock = None
         self.pip_lock = None
         self.timings = {}
@@ -771,8 +960,10 @@ class Run(object):
                 with open(script_file, "w", encoding="utf-8", newline="") as handle:
                     handle.write(self._script_source())
             self.script_file = script_file
+            # Forward slashes: a path with spaces is quoted, and the commandlet unescapes a quoted -script= value
+            # (FParse::QuotedString), so "\runs" would lose its backslash to a carriage return (#809).
             cmd = [editor_cmd_exe(self.engine), self.uproject, "-run=pythonscript",
-                   "-script={}".format(COMMANDLET_ENTRY), "-unattended", "-nosplash", "-NoLiveCoding",
+                   "-script={}".format(COMMANDLET_ENTRY.replace(os.sep, "/")), "-unattended", "-nosplash", "-NoLiveCoding",
                    "-NoCompile"] + rhi_flags(args.rhi, True)
         else:
             cmd = [editor_exe(self.engine), self.uproject]
@@ -800,17 +991,11 @@ class Run(object):
             env["VIBEUE_RUN_RESULT"] = self.result_path
         # Started in the run folder (unreal.Paths.launch_dir()); the engine then makes its Binaries folder the
         # working directory (FPlatformProcess::SetCurrentWorkingDirectoryToBaseDir): relative paths resolve there.
-        kwargs = {"env": env, "cwd": self.run_dir, "stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL,
-                  "stderr": subprocess.DEVNULL}
-        if os.name == "nt":
-            kwargs["creationflags"] = _priority_flags(args.priority)
-        else:
-            kwargs["start_new_session"] = True
         command = _command_line(cmd) if os.name == "nt" else cmd
         with open(os.path.join(self.run_dir, "command.txt"), "w", encoding="utf-8") as handle:
             handle.write(command if os.name == "nt" else " ".join(cmd))
         self.t_launch = time.monotonic()
-        self.proc = subprocess.Popen(command, **kwargs)
+        self.proc, self.job = start_editor(command, env, self.run_dir, _priority_flags(args.priority), self._warn)
         if os.name != "nt" and args.priority != "normal":
             try:
                 os.setpriority(os.PRIO_PROCESS, self.proc.pid, 19 if args.priority == "idle" else 10)
@@ -828,6 +1013,11 @@ class Run(object):
             _log("commandlet pid {}, run folder {}".format(self.proc.pid, self.run_dir))
         else:
             _log("editor pid {} on port {}, run folder {}".format(self.proc.pid, port, self.run_dir))
+
+    def _warn(self, text):
+        """To stderr now (a killed runner prints no result) and into the result's notes."""
+        _log("warning: " + text)
+        self.out["notes"].append(text)
 
     def _set_phase(self, phase):
         with self.watch_lock:
@@ -1139,6 +1329,8 @@ class Run(object):
         self.watch_stop.set()
         if self.watcher is not None:
             self.watcher.join(10.0)
+        if self.job is not None:
+            self.job.close()         # an editor that survived shutdown's kill ends here
         if self.pip_lock is not None:
             self.pip_lock.release()
         if self.port_lock is not None:
