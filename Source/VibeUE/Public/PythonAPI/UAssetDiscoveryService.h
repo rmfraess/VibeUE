@@ -107,7 +107,8 @@ struct FVibeUEImportReport
 
 	/**
 	 * Empty on success, else INVALID_ARGUMENTS, REFUSED, BAD_OVERRIDE or NOT_INTERCHANGE (refused: nothing was
-	 * imported), or IMPORT_FAILED (including a main asset that is unresolved or outside DestinationFolder),
+	 * imported), or IMPORT_FAILED (including a main asset that is unresolved or outside DestinationFolder, and a
+	 * reported path in DestinationFolder that resolves to no object),
 	 * OVERRIDE_FAILED or SAVE_FAILED (Assets lists what the import made in DestinationFolder, and what the import
 	 * replaced stays changed in memory; saves run one asset at a time with no rollback, so on SAVE_FAILED assets
 	 * saved before the failing one are already on disk)

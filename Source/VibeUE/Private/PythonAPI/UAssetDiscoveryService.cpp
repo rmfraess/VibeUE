@@ -945,6 +945,7 @@ FVibeUEImportReport UAssetDiscoveryService::ImportAssetWithOptions(
 	ImportedPaths.Sort();
 	const FString Prefix = Folder + TEXT("/");
 	TArray<UObject*> Assets;
+	TArray<FString> Unresolved;
 	for (const FString& Path : ImportedPaths)
 	{
 		UObject* Asset = FSoftObjectPath(Path).ResolveObject();
@@ -957,6 +958,10 @@ FVibeUEImportReport UAssetDiscoveryService::ImportAssetWithOptions(
 		if (Asset)
 		{
 			Assets.AddUnique(Asset);
+		}
+		else
+		{
+			Unresolved.Add(Path);
 		}
 	}
 	// Assets is described now, so every failure from here on lists what the import made, and again after the overrides.
@@ -979,6 +984,12 @@ FVibeUEImportReport UAssetDiscoveryService::ImportAssetWithOptions(
 	{
 		return Fail(TEXT("IMPORT_FAILED"), FString::Printf(TEXT("The main asset '%s' is not an imported asset in '%s' "
 			"(unresolved, or its package is elsewhere)"), *Report.MainAsset, *Folder));
+	}
+	// A reported path in the folder that resolves to nothing could be neither described nor saved: not a success.
+	if (!Unresolved.IsEmpty())
+	{
+		return Fail(TEXT("IMPORT_FAILED"), FString::Printf(TEXT("The importer reported '%s' in '%s', but it does not "
+			"resolve to an object"), *FString::Join(Unresolved, TEXT("', '")), *Folder));
 	}
 
 	// Asset overrides, with the notifications a Details panel edit sends (PreEditChange / PostEditChangeProperty).

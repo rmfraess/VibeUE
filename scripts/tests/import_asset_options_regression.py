@@ -47,6 +47,9 @@ import zlib
 import unreal
 
 ROOT = "/Game/VibeUETests"
+# Run folders this test creates and may delete: the generated run ID in full, nothing else.
+RUN_ID = r"\d+_[0-9a-f]{8}"
+OWNED_RE = re.compile(r"/Game/(?:VibeUETests/ImportOptions_|VibeUETestsSeamOff_)(%s)" % RUN_ID)
 EAL = unreal.EditorAssetLibrary
 FBX_CVAR = "Interchange.FeatureFlags.Import.FBX"
 SEAM = "VibeUE.Test.ImportOptions."
@@ -90,6 +93,12 @@ def _check(results, name, ok, detail=None):
     if detail is not None:
         results["details"][name] = detail
     return ok
+
+
+def _saved_dir(run_id):
+    """The run's fixture files on disk: Saved/VibeUETests/ImportOptions_<run id>."""
+    return os.path.join(unreal.Paths.convert_relative_path_to_full(unreal.Paths.project_saved_dir()),
+                        "VibeUETests", "ImportOptions_" + run_id)
 
 
 def _disk(folder):
@@ -623,6 +632,19 @@ def _scope_checks(results, base, files, expect, pending):
                and _no_files(folder), {"code": r.error_code, "message": r.error_message,
                                        "assets": [a.path for a in r.assets]})
 
+    # Another reported path in the folder that resolves to no object (seam): IMPORT_FAILED naming it, nothing saved.
+    folder = base + "/Unresolved"
+    ghost = _obj(folder + "/T_Ghost")
+    _seam("ExtraImportedPath", ghost)
+    try:
+        r = _import(files["orm"], folder, "T_TestMain", [], [])
+    finally:
+        _seam("ExtraImportedPath", 0)
+    _check(results, "unresolved_in_folder_path_fails", not r.success and r.error_code == "IMPORT_FAILED"
+           and not r.saved and ghost in r.error_message and [a.path for a in r.assets] == [_obj(folder + "/T_TestMain")]
+           and list(r.outside_assets) == [] and _no_files(folder),
+           {"code": r.error_code, "message": r.error_message, "assets": [a.path for a in r.assets]})
+
     # An error reported after the import made assets (seam): IMPORT_FAILED with what was made, nothing saved.
     folder = base + "/InjImport"
     _seam("Fail", 1)
@@ -681,7 +703,8 @@ SCOPE_CHECKS = [
     "refuses_destination_assettools_would_rewrite", "refuses_unmounted_destination",
     "fixture_outside_texture_dirty", "outside_asset_excluded_from_overrides_and_saves",
     "fixture_in_folder_redirector_to_dirty_texture", "outside_redirect_target_excluded",
-    "main_asset_outside_folder_fails", "main_asset_unresolved_fails", "import_failure_after_import_lists_assets"]
+    "main_asset_outside_folder_fails", "main_asset_unresolved_fails", "unresolved_in_folder_path_fails",
+    "import_failure_after_import_lists_assets"]
 PIPELINE_CHECKS = [
     "static_report_lists_every_created_asset", "static_report_assets_saved", "static_overrides_took_effect",
     "static_report_matches_mesh", "static_report_lists_applied_pipeline_overrides",
@@ -712,9 +735,9 @@ ASSET_OVERRIDE_CHECKS = [
 async def run():
     stamp = "%d_%s" % (int(time.time() * 1000), uuid.uuid4().hex[:8])
     base = "%s/ImportOptions_%s" % (ROOT, stamp)
-    disk = os.path.join(unreal.Paths.convert_relative_path_to_full(unreal.Paths.project_saved_dir()),
-                        "VibeUETests", "ImportOptions_" + stamp)
+    disk = _saved_dir(stamp)
     results = {"passed": [], "failed": [], "not_run": [], "details": {}}
+    _cleanup_ownership_checks(results, stamp)
     expect = {"base": base, "disk": disk}
     if EAL.does_directory_exist(base) or os.path.exists(_disk(base)) or os.path.exists(disk):
         raise RuntimeError("run folder already exists: " + base)
@@ -742,8 +765,7 @@ async def run_no_switch():
     normally. Makes its own run folder and deletes it at the end."""
     stamp = "%d_%s" % (int(time.time() * 1000), uuid.uuid4().hex[:8])
     base = "%s/ImportOptions_%s" % (ROOT, stamp)
-    disk = os.path.join(unreal.Paths.convert_relative_path_to_full(unreal.Paths.project_saved_dir()),
-                        "VibeUETests", "ImportOptions_" + stamp)
+    disk = _saved_dir(stamp)
     results = {"passed": [], "failed": [], "not_run": [], "details": {}}
     if EAL.does_directory_exist(base) or os.path.exists(_disk(base)) or os.path.exists(disk):
         raise RuntimeError("run folder already exists: " + base)
@@ -766,8 +788,47 @@ async def run_no_switch():
     return results
 
 
+def _owned_paths(base, disk):
+    """(base, disk) when base is a run folder of this test (its generated run ID matched in full) and disk is None or
+    that run's own Saved fixture folder; raises ValueError otherwise, before anything is touched."""
+    m = OWNED_RE.fullmatch(base if isinstance(base, str) else "")
+    if not m:
+        raise ValueError("refusing to delete outside a run folder: %r" % (base,))
+    # The editor that made the files may have had another user dir (a fresh process), so the Saved folder itself can
+    # differ: require its last three parts to be exactly Saved/VibeUETests/ImportOptions_<this run ID>.
+    tail = os.path.normcase(os.path.join("Saved", "VibeUETests", "ImportOptions_" + m.group(1)))
+    full = os.path.normcase(os.path.abspath(disk)) if isinstance(disk, str) and disk else ""
+    if disk is not None and (not full.endswith(os.sep + tail) or os.path.islink(full)):
+        raise ValueError("refusing to delete %r: not the fixture folder of %s" % (disk, base))
+    return base, disk
+
+
+def _cleanup_ownership_checks(results, stamp):
+    """Cleanup refuses paths it did not derive from a run ID (pure checks, nothing is deleted)."""
+    base = "%s/ImportOptions_%s" % (ROOT, stamp)
+    own = _saved_dir(stamp)
+    cases = {"parent folder": (ROOT, None), "run ID with a suffix": (base + "_x", None),
+             "subfolder": (base + "/Sub", None), "foreign disk folder": (base, os.path.dirname(own)),
+             "another run's disk folder": (base, _saved_dir("1_00000000")),
+             "disk folder not under Saved": (base, os.path.join(os.path.dirname(os.path.dirname(
+                 os.path.dirname(own))), "Other", "VibeUETests", os.path.basename(own))),
+             "empty disk folder": (base, "")}
+    refused = {}
+    for label, (b, d) in cases.items():
+        try:
+            _owned_paths(b, d)
+            refused[label] = False
+        except ValueError:
+            refused[label] = True
+    accepted = _owned_paths(base, _saved_dir(stamp)) == (base, _saved_dir(stamp))
+    _check(results, "cleanup_refuses_paths_not_owned_by_the_run", all(refused.values()) and accepted,
+           {"refused": refused, "own_paths_accepted": accepted})
+
+
 def _unload_and_delete(base, disk):
-    """Unload what this run saved under base, then delete only base's files and the fixture folder."""
+    """Unload what this run saved under base, then delete only base's files and the fixture folder. Refuses (raises)
+    a base or disk this run did not derive from its run ID."""
+    base, disk = _owned_paths(base, disk)
     folder = _disk(base)
     packages = []
     for root, _dirs, names in os.walk(folder):
@@ -795,8 +856,12 @@ def verify(expect):
     """Fresh process: the saved assets carry the applied settings; the default import kept the defaults."""
     results = {"passed": [], "failed": [], "not_run": [], "details": {}}
     base = expect["base"]
-    if not base.startswith(ROOT + "/ImportOptions_") or "/" in base[len(ROOT) + 1:]:
-        raise RuntimeError("refusing to verify outside a run folder: " + base)
+    m = OWNED_RE.fullmatch(base) if isinstance(base, str) and base.startswith(ROOT + "/") else None
+    if not m:
+        raise RuntimeError("refusing to verify outside a run folder: %r" % (base,))
+    # The fixture folder must be Saved/VibeUETests/ImportOptions_<this run ID> (the run's editor had its own user
+    # dir); anything else in the file is refused before anything is read or deleted.
+    disk = _owned_paths(base, expect.get("disk"))[1]
     try:
         for key, check in READBACKS:
             want = expect.get(key)
@@ -814,5 +879,5 @@ def verify(expect):
                 got = _texture_state(asset) if asset else None
             _check(results, check, got == {k: v for k, v in want.items() if k != "path"}, {"want": want, "got": got})
     finally:
-        _check(results, "cleanup", _unload_and_delete(base, expect["disk"]), base)
+        _check(results, "cleanup", _unload_and_delete(base, disk), base)
     return results

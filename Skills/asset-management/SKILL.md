@@ -480,7 +480,8 @@ r = svc.import_asset_with_options("C:/Art/hero.fbx", "/Game/Chars/Hero", "SK_Her
   written. These are flag rules, not full Details panel parity (`EditCondition` and customizations are
   not checked). Checking an asset override's hard object reference may load the referenced object.
 - `applied_pipeline_overrides` / `applied_asset_overrides` give each value as set, read back.
-  `error_code` is `IMPORT_FAILED` (also when the main asset is unresolved or outside the folder),
+  `error_code` is `IMPORT_FAILED` (also when the main asset is unresolved or outside the folder, or
+  another path the importer reported in the folder resolves to no object; the message names it),
   `OVERRIDE_FAILED` or `SAVE_FAILED` when the import, an asset override or a save failed: `assets` still
   lists what was made, and what the import replaced stays changed in memory. Saves have no rollback: on
   `SAVE_FAILED`, assets saved before the failing one are already on disk. Same-name assets in the folder
