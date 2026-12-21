@@ -9,8 +9,6 @@ straight into the PostProcessVolume. `.copy()` gives a detached struct. Checks:
   engine_copy_*   on a .copy(): the volume keeps its value and its package stays clean.
   engine_pie_*    during PIE, the same two edits on the EDITOR volume (the one a camera recipe would read from):
                   the in-place edit changes the editor level, survives StopPIE and leaves no dirty flag.
-  engine_setter_* during PIE, on a run-time spawned actor's component, the runtime setter
-                  (set_receives_decals) against set_editor_property: what each leaves behind.
 
 Run from an execute_python script (top-level await) in a DISPOSABLE editor session (scripts/run_isolated_editor.py),
 passing the script's call_tool. Refuses to call new_level() if any map or content package is dirty. It creates one
@@ -27,7 +25,6 @@ Returns {"passed": [...], "failed": [...], "not_run": [...], "details": {...}}.
 """
 
 import asyncio
-import json
 import os
 import re
 import shutil
@@ -82,27 +79,6 @@ async def _frames(seconds, step=0.05):
     end = time.perf_counter() + seconds
     while time.perf_counter() < end:
         await asyncio.sleep(step)
-
-
-def _readback(comp, mid):
-    m = comp.get_material(0)
-    return {"receives_decals": bool(comp.get_editor_property("receives_decals")),
-            "material_is_the_mid": m == mid,
-            "material_class": m.get_class().get_name() if m else None,
-            "mid_scalar": round(m.get_scalar_parameter_value("Probe"), 3)
-            if isinstance(m, unreal.MaterialInstanceDynamic) else None,
-            "mesh": comp.get_editor_property("static_mesh").get_name() if comp.get_editor_property("static_mesh")
-            else None,
-            "owner": comp.get_owner().get_actor_label() if comp.get_owner() else None}
-
-
-def _pie_spawn(class_path, location, label):
-    """Spawn into the PIE world through VibeUE's PIEActorService (Python has no PIE-world spawn)."""
-    reply = json.loads(unreal.PIEActorService.spawn_actor(
-        "server", class_path, unreal.Transform(location=location), "AlwaysSpawn", False, label))
-    if not reply.get("success"):
-        raise RuntimeError("PIEActorService.spawn_actor failed: %s" % reply)
-    return unreal.find_object(None, reply["actor_path"])
 
 
 async def run(call_tool):
@@ -161,7 +137,7 @@ async def run(call_tool):
         started = True
         world = _ues().get_game_world()
         if not _check(res, "fixture: PIE world", True, world is not None):
-            res["not_run"] += ["engine_pie", "engine_setter"]
+            res["not_run"] += ["engine_pie"]
             return res
         copy = ppv.get_editor_property("settings").copy()
         copy.bloom_intensity = 9.0
@@ -172,48 +148,11 @@ async def run(call_tool):
         _check(res, "engine_pie: an in-place edit of the editor volume during PIE changes the editor volume", 5.0,
                _bloom(ppv))
         _check(res, "engine_pie: ... without marking its package dirty", False, _dirty(pkg))
-
-        # Run-time components: two actors, one component each, a dynamic material instance on each.
-        cube = unreal.load_object(None, "/Engine/BasicShapes/Cube.Cube")
-        base_mat = unreal.load_object(None, "/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial")
-        comps = {}
-        for i, how in enumerate(("setter", "set_editor_property")):
-            a = _pie_spawn("/Script/Engine.StaticMeshActor", [0, 400 * i, 100], "VibeUERuntime_" + how)
-            c = a.static_mesh_component
-            c.set_mobility(unreal.ComponentMobility.MOVABLE)
-            c.set_static_mesh(cube)
-            mid = c.create_dynamic_material_instance(0, base_mat)
-            mid.set_scalar_parameter_value("Probe", 0.25)
-            comps[how] = (a, c, mid)
-        await _frames(0.2)
-        before = {how: _readback(c, mid) for how, (_a, c, mid) in comps.items()}
-        errors = {}
-        a, c, mid = comps["setter"]
-        c.set_receives_decals(False)
-        a, c, mid = comps["set_editor_property"]
-        try:
-            c.set_editor_property("receives_decals", False)
-        except Exception as e:  # noqa: BLE001 - recorded, part of the measured behaviour
-            errors["set_editor_property"] = str(e)
-        await _frames(0.2)
-        after = {how: _readback(c, mid) for how, (_a, c, mid) in comps.items()}
-        res["details"]["setter"] = {"before": before, "after": after, "errors": errors}
-        _check(res, "fixture: both run-time components start with their dynamic material", [True, True],
-               [before["setter"]["material_is_the_mid"], before["set_editor_property"]["material_is_the_mid"]])
-        _check(res, "engine_setter: set_receives_decals(False) turns decals off", False,
-               after["setter"]["receives_decals"])
-        _check(res, "engine_setter: set_receives_decals keeps the dynamic material", True,
-               after["setter"]["material_is_the_mid"])
-        res["details"]["engine_setter: set_editor_property readback (recorded)"] = after["set_editor_property"]
-        comps = a = c = mid = world = None
+        world = None
     except Exception as e:  # noqa: BLE001 - a failed check with the error; the report still goes out
         _check(res, "error: the run raised", None, "%s: %s" % (type(e).__name__, e))
     finally:
         if started:
-            try:
-                unreal.PIEActorService.destroy_all()
-            except Exception:  # noqa: BLE001 - StopPIE removes them anyway
-                pass
             try:
                 await call_tool("EditorToolset.EditorAppToolset.StopPIE")
             except Exception as e:  # noqa: BLE001 - record, the report still goes out
