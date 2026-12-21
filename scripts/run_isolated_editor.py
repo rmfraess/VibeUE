@@ -472,7 +472,11 @@ class KillOnCloseJob(object):
         self.handle = kernel32.CreateJobObjectW(None, None) or None      # not inheritable: no child keeps it open
         self._check(self.handle)
         limits = Limits(LimitFlags=0x2000 | 0x1000)     # KILL_ON_JOB_CLOSE | SILENT_BREAKAWAY_OK
-        self._check(kernel32.SetInformationJobObject(self.handle, 9, ctypes.byref(limits), ctypes.sizeof(limits)))
+        try:
+            self._check(kernel32.SetInformationJobObject(self.handle, 9, ctypes.byref(limits), ctypes.sizeof(limits)))
+        except OSError:
+            self.close()
+            raise
 
     @staticmethod
     def _check(ok):
@@ -567,7 +571,12 @@ def start_editor(command, env, cwd, creationflags, warn):
     except OSError as exc:
         warn("the editor cannot be created in a job object ({}): if this runner is killed while it launches the "
              "editor, the editor is left running".format(exc))
-    proc = subprocess.Popen(command, env=env, cwd=cwd, creationflags=creationflags, **stdio)
+    try:
+        proc = subprocess.Popen(command, env=env, cwd=cwd, creationflags=creationflags, **stdio)
+    except BaseException:
+        if job is not None:
+            job.close()
+        raise
     reason = "none could be made"
     if job is not None:
         try:
