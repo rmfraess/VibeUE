@@ -252,9 +252,6 @@ SCRIPTS = {
         "            os.remove(os.path.join(folder, n))\n"
         "    if os.path.isdir(folder) and not os.listdir(folder):\n"
         "        os.rmdir(folder)\n"
-        "    parent = os.path.dirname(folder)\n"
-        "    if os.path.isdir(parent) and not os.listdir(parent):\n"
-        "        os.rmdir(parent)\n"
         "    out['removed'] = not os.path.exists(folder)\n"
         "out\n"),
     # Saves an asset, blocks its file (block=readonly|lock|none), edits and saves it again WITHOUT checking the

@@ -1070,7 +1070,6 @@ class Run(object):
         if text is None:
             return
         errors = self.out["log_errors"] = log_errors_in_log(text, self.marker)
-        self.errors_before_end = log_errors_in_log(text, self.marker, before_end=True)
         if errors["count"]:
             self.out["notes"].append("{} error record(s) in the editor log{}; see log_errors".format(
                 errors["count"], "" if errors["script"] is None else
@@ -1319,7 +1318,7 @@ def main(argv=None):
                 run.unchecked)
         elif args.strict_log_errors and code == EXIT_OK and errors["before_script"] + errors["script"]:
             code = EXIT_SCRIPT
-            early = run.errors_before_end
+            early = log_errors_in_log(run.read_log(), run.marker, before_end=True)    # the records it fails on
             run.out["error"] = ("the script returned, but the editor log has {} error record(s) before the script's "
                                 "end (--strict-log-errors):\n{}".format(early["count"], "\n".join(early["lines"])))
     finally:
