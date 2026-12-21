@@ -160,11 +160,12 @@ class _FakeGate(object):
         self.exited += 1
 
 
-def _session(vibeue, editor, timeout_s, on_measure=None):
+def _session(vibeue, editor, timeout_s, on_measure=None, stop_on_exit=True):
     vibeue.exec_tool_await = editor.exec_tool_await
     vibeue._pie_running = editor.pie_running
     vibeue.game_world = editor.game_world
-    s = vibeue.PieSession(640, 360, hide_screen_messages=False, warmup_s=35.0, timeout_s=timeout_s)
+    s = vibeue.PieSession(640, 360, hide_screen_messages=False, warmup_s=35.0, timeout_s=timeout_s,
+                          stop_on_exit=stop_on_exit)
     gate = _FakeGate()
     s._gate = gate
     s._apply_window = lambda: None
@@ -271,6 +272,25 @@ async def _offline_checks(results):
     _check(results, "stop retried: the gate is put back once", 1, gate.exited)
     await s.stop()
     _check(results, "stop retried: a third stop() sends nothing", 2, editor.calls.count("StopPIE"))
+
+    # stop_on_exit=False and a failed start: its forced StopPIE fails once; the next plain stop() still sends it.
+    editor = _FakeEditor(STARTING, world_delay_s=None, stop_refusals=1)
+    s, gate = _session(vibeue, editor, timeout_s=0.3, stop_on_exit=False)
+    state, err, _ = await _start(s)
+    _check(results, "forced stop retried: start() raises StopPIE's error", True, "did not answer" in err)
+    _check(results, "forced stop retried: one StopPIE so far, PIE still runs", (1, True),
+           (editor.calls.count("StopPIE"), editor.running))
+    try:
+        await s.stop()
+        second = ""
+    except Exception as exc:
+        second = repr(exc)
+    _check(results, "forced stop retried: a plain stop() does not raise", "", second)
+    _check(results, "forced stop retried: StopPIE sent again", 2, editor.calls.count("StopPIE"))
+    _check(results, "forced stop retried: PIE stopped", False, editor.running)
+    _check(results, "forced stop retried: the gate is put back once", 1, gate.exited)
+    await s.stop()
+    _check(results, "forced stop retried: a third stop() sends nothing", 2, editor.calls.count("StopPIE"))
 
     # The session the error named ended on its own before exit: StopPIE's "not running" is no error.
     editor = _FakeEditor(WARMING_UP, world_delay_s=0.0)

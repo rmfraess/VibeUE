@@ -1637,7 +1637,8 @@ viewport is the first client's that has one, and is not compared with the window
 On exit, on every path (exceptions included): EnableAllScreenMessages, StopPIE and a wait until
 the PIE world is gone (skipped with stop_on_exit=False), the window settings and the throttling /
 net-mode settings put back. Raises RuntimeError at once if PIE is already running. A failure
-half-way through enter undoes what was done.
+half-way through enter undoes what was done, and stops this call's PIE even with
+stop_on_exit=False; if that StopPIE fails, the next stop() sends it again.
 
 StartPIE waits at most 30 s, warmup included. When that wait runs out after its play session
 exists, its error says so ("PIE is still starting: ..." or "PIE started, but the wait ran out

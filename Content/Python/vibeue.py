@@ -3916,6 +3916,7 @@ class PieSession(object):
         self._started = False
         self._stopped = False
         self._pie_done = False        # stop() finished its StopPIE step (a failed one is retried)
+        self._force_pending = False   # a failed start asked for StopPIE: kept until a StopPIE step succeeds
 
     def _apply_window(self):
         position = self.position
@@ -4086,9 +4087,13 @@ class PieSession(object):
                     self._hid_messages = False
             except Exception as exc:
                 unreal.log_warning("vibeue.pie_session: could not re-enable screen messages: {}".format(exc))
+        # A forced stop (a failed start) stays required until its StopPIE step succeeds, so a later plain stop()
+        # retries it even with stop_on_exit=False.
+        self._force_pending = self._force_pending or bool(force)
         try:
-            await self._stop_pie(force)
+            await self._stop_pie(self._force_pending)
             self._pie_done = True
+            self._force_pending = False
         finally:
             if first:
                 self._restore_window()
@@ -4165,7 +4170,8 @@ def pie_session(width: int = 1280, height: int = 720, hide_screen_messages: bool
     On exit, on every path (exceptions included): EnableAllScreenMessages, StopPIE and a wait until
     the PIE world is gone (skipped with stop_on_exit=False), the window settings and the throttling /
     net-mode settings put back. Raises RuntimeError at once if PIE is already running. A failure
-    half-way through enter undoes what was done.
+    half-way through enter undoes what was done, and stops this call's PIE even with
+    stop_on_exit=False; if that StopPIE fails, the next stop() sends it again.
 
     StartPIE waits at most 30 s, warmup included. When that wait runs out after its play session
     exists, its error says so ("PIE is still starting: ..." or "PIE started, but the wait ran out
