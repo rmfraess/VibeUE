@@ -4506,18 +4506,25 @@ def _make_stage(folder):
 
 def _clear_stage(path, identity, names, who):
     """Delete the files `names` in the stage folder, then the folder, but only while path is still the folder the
-    call made (same identity, not a link or junction). True: removed; False: still there (a file in it is still
-    open, or holds a file the call did not name), try again later; None: path is gone or is another folder: nothing
-    was deleted (logged)."""
-    if identity is None or _stage_identity(path) != identity:
-        unreal.log_warning("{}: {} is gone or is no longer the folder this call made; nothing in it was "
-                           "deleted".format(who, path))
-        return None
+    call made (same identity, not a link or junction), rechecked right before each removal and before the folder's.
+    True: removed; False: still there (a file in it is still open, or holds a file the call did not name), try again
+    later; None: path is gone or is another folder: nothing more was deleted (logged)."""
+    def lost():
+        if identity is None or _stage_identity(path) != identity:
+            unreal.log_warning("{}: {} is gone or is no longer the folder this call made; nothing more in it was "
+                               "deleted".format(who, path))
+            return True
+        return False
+
     for name in names:
+        if lost():
+            return None
         try:
             os.remove(os.path.join(path, name))
         except OSError:
             pass                # not there, or still open: then the folder stays
+    if lost():
+        return None
     try:
         os.rmdir(path)          # only an empty folder
     except OSError:
@@ -4530,14 +4537,14 @@ def _watch_stage(path, identity, names, pending, who) -> None:
     (`pending`: the file names the engine was given), or the folder could not be removed at once (a file in it still
     open).
 
-    On every Slate post-tick, while path is still the folder the call made (_stage_identity), it deletes the call's
-    own files in it (`names`; an arriving shot is deleted at once). Once every pending shot has arrived and
-    _LATE_QUIET_S has passed with nothing new, or after _LATE_TEMP_S, it removes the folder and stops. It never
-    deletes anything else: not a file it did not name, and nothing at all once path is gone or is another folder,
-    a link or a junction (then it stops and logs it). A tick queued before the watch stopped does nothing. Left
-    behind can be a .vibeue-stage-* folder (logged): a shot that lands after the watch ended (the engine re-creates
-    the folder: FileManagerGeneric.cpp, CreateFileWriterInternal), a file still open after _LATE_TEMP_S, a file the
-    call did not name, or a folder that was moved or replaced.
+    On every Slate post-tick, while path is still the folder the call made (_stage_identity, rechecked before each
+    removal), it deletes the call's own files in it (`names`; an arriving shot is deleted at once). Once every
+    pending shot has arrived and _LATE_QUIET_S has passed with nothing new, or after _LATE_TEMP_S, it removes the
+    folder and stops. It never deletes anything else: not a file it did not name, and nothing more once path is
+    gone or is another folder, a link or a junction (then it stops and logs it). A tick queued before the watch
+    stopped does nothing. Left behind can be a .vibeue-stage-* folder (logged): a shot that lands after the watch
+    ended (the engine re-creates the folder: FileManagerGeneric.cpp, CreateFileWriterInternal), a file still open
+    after _LATE_TEMP_S, a file the call did not name, or a folder that was moved or replaced.
     """
     start = time.monotonic()
     state = {"active": True, "handle": None, "waiting": set(pending), "last": start}
@@ -4552,11 +4559,12 @@ def _watch_stage(path, identity, names, pending, who) -> None:
     def _tick(_delta_seconds):
         if not state["active"]:
             return              # queued before the watch stopped
-        if identity is None or _stage_identity(path) != identity:
-            stop("{} is gone or is no longer the folder this call made; nothing in it was deleted".format(path))
-            return
         now = time.monotonic()
         for name in names:
+            if identity is None or _stage_identity(path) != identity:
+                stop("{} is gone or is no longer the folder this call made; nothing more in it was "
+                     "deleted".format(path))
+                return
             try:
                 os.remove(os.path.join(path, name))
             except OSError:
@@ -4632,6 +4640,9 @@ class _ImageStage(object):
     """
 
     def __init__(self, targets, overwrite: bool = True, who: str = "vibeue", error=RuntimeError):
+        if not isinstance(overwrite, bool):     # "false" or 0 must not quietly mean replace (or keep)
+            raise TypeError("{}: overwrite must be True or False, not {!r}; nothing was captured or written".format(
+                who, overwrite))
         for target in targets:
             _check_target(target, who)
         self.targets = [os.path.abspath(t) for t in targets]
@@ -4640,7 +4651,7 @@ class _ImageStage(object):
             raise ValueError("{}: the same file is given twice: {}".format(who, self.targets))
         if len({os.path.dirname(k) for k in self._keys}) != 1:
             raise ValueError("{}: the images of one call go to one folder".format(who))   # one stage folder, renames
-        self.overwrite, self.who, self.error = bool(overwrite), who, error
+        self.overwrite, self.who, self.error = overwrite, who, error
         self.dir = self._identity = None
         self._slots, self._frozen, self._pending = {}, {}, set()
         if not self.overwrite:

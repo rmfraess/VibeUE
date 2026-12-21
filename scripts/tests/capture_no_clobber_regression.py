@@ -1458,6 +1458,42 @@ async def ownership_cases(vibeue, root):
             case.check("nothing in the folder now at that name is deleted", expected,
                        _foreign_kept(os.path.dirname(slot)))
 
+    for empty in (False, True):
+        kind = "an empty folder" if empty else "another folder"
+        with R.case("14 the stage folder replaced by {} right after clean-up's first removal".format(kind),
+                    "clean-up stops (None) after one removal", "nothing in the folder now at that name is deleted",
+                    "the moved folder keeps the call's other file", "a warning names the folder") as case:
+            ENGINE.reset()
+            folder = os.path.join(root, "own_clear_{}".format(int(empty)))
+            os.makedirs(folder)
+            stage_dir, identity = vibeue._make_stage(folder)
+            names = ["0.vibeue-tmp"] if empty else ["0.vibeue-tmp", "0.frozen"]
+            for name in names:
+                with open(os.path.join(stage_dir, name), "wb") as handle:
+                    handle.write(png(8, 8, "ours " + name))
+            other = os.path.join(root, "own_clear_other_{}".format(int(empty)))
+            os.makedirs(other) if empty else _foreign(other)
+            calls, moved = [], []
+
+            def remove(path):
+                calls.append(path)
+                os.remove(path)
+                if len(calls) == 1:
+                    moved.append(_swap(stage_dir, other))
+
+            real = vibeue.os
+            vibeue.os = _Proxy(os, remove=remove)
+            try:
+                result = vibeue._clear_stage(stage_dir, identity, names, "test")
+            finally:
+                vibeue.os = real
+            case.check("clean-up stops (None) after one removal", (None, 1), (result, len(calls)))
+            case.check("nothing in the folder now at that name is deleted", [] if empty else expected,
+                       listing(stage_dir) if empty else _foreign_kept(stage_dir))
+            case.check("the moved folder keeps the call's other file", [] if empty else ["0.frozen"],
+                       listing(moved[0]) if moved else None)
+            case.check("a warning names the folder", True, any(stage_dir in w for w in ENGINE.warnings))
+
 
 def _swap_on_first(real, name, stage_dir, other, calls):
     """os.<name> that, on its first call, swaps the stage folder for `other` and fails as a held file does."""
@@ -1617,6 +1653,39 @@ async def watch_ownership_cases(vibeue, root):
                    (_foreign_kept(other), len(ENGINE.callbacks)))
         os.rmdir(link) if os.name == "nt" else os.remove(link)
 
+    with R.case("14 the stage folder replaced right after the watch's first removal",
+                "one removal, then nothing in the folder now at that name is deleted", "the watch stops",
+                "the moved folder keeps the call's other file") as case:
+        ENGINE.reset()
+        folder = os.path.join(root, "own_watch_mid")
+        os.makedirs(folder)
+        stage_dir, identity = vibeue._make_stage(folder)
+        names = ["0.vibeue-tmp", "0.frozen"]
+        for name in names:
+            with open(os.path.join(stage_dir, name), "wb") as handle:
+                handle.write(png(8, 8, "ours " + name))
+        other = os.path.join(root, "own_watch_mid_other")
+        _foreign(other)
+        calls, moved = [], []
+
+        def remove(path):
+            calls.append(path)
+            os.remove(path)
+            if len(calls) == 1:
+                moved.append(_swap(stage_dir, other))
+
+        real = vibeue.os
+        vibeue.os = _Proxy(os, remove=remove)
+        try:
+            vibeue._watch_stage(stage_dir, identity, names, set(), "test")
+            await _drain(0.2)
+        finally:
+            vibeue.os = real
+        case.check("one removal, then nothing in the folder now at that name is deleted",
+                   (1, ["foreign " + name for name in BAIT]), (len(calls), _foreign_kept(stage_dir)))
+        case.check("the watch stops", 0, len(ENGINE.callbacks))
+        case.check("the moved folder keeps the call's other file", ["0.frozen"], listing(moved[0]) if moved else None)
+
 
 # --- 15. targets that name a folder (finding C), access lists (finding F) --------------------------------------------
 
@@ -1740,6 +1809,35 @@ async def keyword_cases(vibeue, root):
         _, exc = await _attempt(lambda: vibeue.capture_game(os.path.join(root, "kw", "a.png"), 40, world, False))
         case.check("capture_game(path, max_res, world, False): TypeError, nothing captured", (TypeError, []),
                    (type(exc), ENGINE.tools))
+
+    folder = os.path.join(root, "kw_text")
+    old = os.path.join(folder, "x.png")
+    world = _World()
+    vibeue._sheet_world = lambda: world
+    sheet_in = os.path.join(root, "kw_text_in", "a.png")
+    os.makedirs(os.path.dirname(sheet_in))
+    with open(sheet_in, "wb") as handle:
+        handle.write(png(16, 9, "a"))
+    calls = [
+        ("capture_game", lambda: vibeue.capture_game(old, max_res=40, world=world, overwrite="false")),
+        ("capture_scene_warm", lambda: vibeue.capture_scene_warm((0, 0, 0), (0, 0, 0), old, 32, 18,
+                                                                 warmup_frames=1, overwrite="false")),
+        ("contact_sheet", lambda: _async(vibeue.contact_sheet, [sheet_in], old, tile_width=32, overwrite="false")),
+        ("capture_poses", lambda: vibeue.capture_poses([("x", POSE)], folder, size=SIZE, settle=0,
+                                                       overwrite="false")),
+    ]
+    for label, make in calls:
+        with R.case("13 {}(overwrite='false')".format(label), "TypeError naming overwrite",
+                    "nothing run, the old file and the folder as they were") as case:
+            ENGINE.reset()
+            _install(vibeue)
+            make_old(old, "old x")
+            before = (stamp([old]), listing(folder))
+            _, exc = await _attempt(make)
+            case.check("TypeError naming overwrite", (TypeError, True), (type(exc), "overwrite" in str(exc)))
+            case.check("nothing run, the old file and the folder as they were", (before, [], [], 0, []),
+                       ((stamp([old]), listing(folder)), ENGINE.tools, ENGINE.events, ENGINE.spawned,
+                        ENGINE.imports))
 
 
 async def all_cases(vibeue, root):
