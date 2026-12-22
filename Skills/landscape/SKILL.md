@@ -189,6 +189,8 @@ L.set_actor_label("WPLandscape")
   `expected_baseline` (a whole-landscape file: then every proxy). Load them first:
   `unreal.WorldPartitionBlueprintLibrary.load_actors(guids)`, with the guids of the `get_actor_descs()`
   entries whose `native_class` is `LandscapeStreamingProxy`.
+  `unload_actors` releases this loader's references; dirty or otherwise referenced actors can remain loaded
+  without warning. Unload before editing and verify loaded count.
 - **Reads need the vertices they read loaded.** Over an unloaded proxy the engine returns made-up heights and
   weights (interpolated, or 0) without saying so. The readers refuse instead when any vertex they read is on an
   unloaded proxy, a border vertex shared with a loaded one included, and log why:

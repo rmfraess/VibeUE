@@ -1683,6 +1683,10 @@ Capture the running game viewport, UMG included, to a PNG file and return its pa
 
 Calls SceneCaptureToolset.SceneCaptureToolset.CaptureGameViewport (as Slate draws it: scene plus
 every widget over the viewport) and writes the decoded image to `path` (folders are created).
+It first waits for an engine tick with Slate throttling disabled, unless Slate.bAllowThrottling is already 0
+and a frame has passed since this world's previous capture_game(); no guarantee of a viewport redraw or
+different pixels, so compare the images where a shot must show a change. RuntimeError when that wait passes
+30 s, reported when the script resumes, or while the console variable cannot be put back after a wait.
 world defaults to game_world(); pass one of pie_worlds()["clients"] for a client window.
 max_res caps the longest edge; None uses the viewport's own longest edge (a 1:1 shot; the tool's
 default would be 1024), capped by the toolset's configured maximum. Raises RuntimeError when

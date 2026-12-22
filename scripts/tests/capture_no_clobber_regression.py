@@ -152,7 +152,7 @@ class _Engine(object):
         self.callbacks = {}      # slate post-tick handle id -> (handle, callback)
         self.issued = {}         # id -> every handle handed out (kept alive, so ids are not reused)
         self.unregisters = 0     # unregister calls with a handle that was handed out (stale ones included)
-        self.frame = 0
+        self.frame = getattr(self, "frame", 0)     # GFrameCounter never goes back within one editor
 
 
 ENGINE = _Engine()
@@ -262,6 +262,12 @@ class _SystemLibrary(object):
             loop.call_later(0.3, _engine_write, path, png(width, height, "late shot"))
             loop.call_later(0.45, _engine_write, path, png(width, height, "late shot again"))
         # "nothing": no file
+
+    @staticmethod
+    def get_console_variable_int_value(name):
+        if name != "Slate.bAllowThrottling":
+            raise RuntimeError("not modelled: " + name)
+        return 0
 
     @staticmethod
     def get_frame_count():

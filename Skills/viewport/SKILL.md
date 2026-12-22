@@ -515,8 +515,9 @@ height checks), build the `SceneCapture2D` yourself. Measured on UE 5.9.0 in a p
 - **Set `primitive_render_mode` to `PRM_USE_SHOW_ONLY_LIST` yourself.** `show_only_actor_components`
   switches the mode as a side effect, but only when it is given an actor: with an empty list nothing
   switches it, the capture keeps rendering the whole scene, and "nothing listed" reads as the floor.
-- **Base colour** (`SCS_BASE_COLOR` into `RTF_RGBA8`) with that list draws the listed actors in flat
-  colour and everything else black, with alpha 0 on every pixel.
+- **Base colour** (`SCS_BASE_COLOR` into `RTF_RGBA8`) with that list: On deferred rendering, listed opaque
+  surfaces retain unlit base colour (including textures), alpha 0. Against black, nonblack RGB can serve as a
+  matte; black surfaces disappear. Forward shading falls back to SceneColorHDR.
 - **Scene depth** (`SCS_SCENE_DEPTH` into `RTF_RGBA16F`) holds the distance along the view axis in cm
   in R. Read it with `read_render_target_raw(world, rt, False)`: with the default normalisation
   (`True`) an empty pass and a floor 1000 cm away both read 1.0. A pixel where nothing listed was hit

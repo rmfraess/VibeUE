@@ -194,7 +194,10 @@ async with vibeue.pie_session(1280, 720) as s:          # hide_screen_messages=T
   `SceneCaptureToolset.SceneCaptureToolset.CaptureGameViewport` (scene plus UMG), writes the PNG
   (folders created) and returns `path`. `world` defaults to the PIE world (`vibeue.game_world()`);
   pass a client world from `vibeue.pie_worlds()` for another window. `max_res=None` captures 1:1 at the
-  viewport's own size instead of the tool's 1024 default. It raises `RuntimeError` with no game
+  viewport's own size instead of the tool's 1024 default. It first waits for an engine tick with Slate
+  throttling disabled, unless `Slate.bAllowThrottling` is already 0 and a frame has passed since this world's
+  previous `capture_game`; no guarantee of a viewport redraw or different pixels, so compare the images where
+  a shot must show a change. It raises `RuntimeError` with no game
   world, an empty image, image data that is not strict base64, or one that is not a complete PNG; a file
   already at `path` is then kept ("Old images survive a failed capture" below). A `path` naming a folder (ending in
   a separator, or a folder is there) raises `IsADirectoryError`. It returns `path` as given.

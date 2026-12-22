@@ -4265,11 +4265,98 @@ def pie_session(width: int = 1280, height: int = 720, hide_screen_messages: bool
                       stop_on_exit=stop_on_exit, game_mode=game_mode, min_viewport=min_viewport)
 
 
+# How long capture_game() waits for a new engine frame. Seen only when the script resumes: a stopped editor cannot
+# report it.
+_NEW_FRAME_TIMEOUT_S = 30.0
+# Per captured world (its path): the engine frame of its last capture_game(). The counter only goes up, so an entry
+# left by an ended PIE session never causes a wait.
+_LAST_CAPTURE_FRAME = {}
+# The one Slate.bAllowThrottling override shared by all waiting captures: the first that finds throttling on sets it,
+# the last waiter takes it back. "pending" is an override that could not be taken back.
+_THROTTLE_HOLD = {"waiters": 0, "bracket": None, "pending": None}
+
+
+def _restore_slate_throttling(bracket, who: str):
+    """Take the override back, with one retry; what still cannot be is kept as pending."""
+    for _ in range(2):
+        for note in bracket.restore():
+            unreal.log_warning("{}: {}".format(who, note))
+        if not bracket.failed:
+            return
+    _THROTTLE_HOLD["pending"] = bracket
+
+
+def _settle_slate_throttling(who: str):
+    """Finish a failed restore of Slate.bAllowThrottling; RuntimeError while it cannot be."""
+    bracket, _THROTTLE_HOLD["pending"] = _THROTTLE_HOLD["pending"], None
+    if bracket is not None:
+        _restore_slate_throttling(bracket, who)
+        if _THROTTLE_HOLD["pending"] is not None:
+            raise RuntimeError("{}: Slate.bAllowThrottling could not be put back; no capture until it is".format(who))
+
+
+@contextlib.contextmanager
+def _slate_unthrottled(who: str):
+    """Hold Slate.bAllowThrottling at 0 while anyone is inside; put the earlier value back when the last one leaves."""
+    name = "Slate.bAllowThrottling"
+    if _THROTTLE_HOLD["bracket"] is None:       # also with waiters inside: throttling may have been turned on again
+        value = _cvar_int(name)
+        if value is None:
+            raise RuntimeError("{}: could not read {}".format(who, name))
+        if value:
+            bracket = _CvarBracket(None)
+            try:
+                bracket.set(name, 0, _cvar_int)
+            except BaseException:
+                _restore_slate_throttling(bracket, who)
+                raise
+            _THROTTLE_HOLD["bracket"] = bracket
+    _THROTTLE_HOLD["waiters"] += 1
+    try:
+        yield
+    finally:
+        _THROTTLE_HOLD["waiters"] -= 1
+        if not _THROTTLE_HOLD["waiters"] and _THROTTLE_HOLD["bracket"] is not None:
+            bracket, _THROTTLE_HOLD["bracket"] = _THROTTLE_HOLD["bracket"], None
+            _restore_slate_throttling(bracket, who)
+
+
+async def _await_new_frame(world_path: str, who: str):
+    """Wait for a new engine frame for this world's capture, and claim it.
+
+    CaptureGameViewport completes at once, so back-to-back calls ran inside one engine frame and read the same
+    viewport image. GFrameCounter (SystemLibrary.get_frame_count) goes up once per engine loop, after the engine
+    tick and the ticker that resumes scripts (LaunchEngineLoop.cpp, UE 5.9). It goes up also while Slate throttles
+    (a notification or menu animating), when EditorEngine.cpp skips the PIE Draw, so frames a script stepped itself
+    may not have been drawn: the call holds Slate.bAllowThrottling at 0 and waits for a later frame. No wait only
+    when throttling is already off and a frame has passed since this world's previous capture."""
+    _settle_slate_throttling(who)      # a leftover 0 of ours must not pass for "already off"
+    frame = unreal.SystemLibrary.get_frame_count
+    start = frame()
+    # Our own hold reads 0 too, and says nothing about the frames before this call.
+    already_off = _THROTTLE_HOLD["bracket"] is None and _cvar_int("Slate.bAllowThrottling") == 0
+    if not (already_off and start > _LAST_CAPTURE_FRAME.get(world_path, -1)):
+        with _slate_unthrottled(who):
+            deadline = time.monotonic() + _NEW_FRAME_TIMEOUT_S
+            # Read the entry each time: an overlapping capture of this world may have claimed the new frame.
+            while frame() <= max(start, _LAST_CAPTURE_FRAME.get(world_path, -1)):
+                await asyncio.sleep(0)
+                if time.monotonic() > deadline:
+                    raise RuntimeError("{}: no new frame within {:.0f} s; is the editor ticking?".format(
+                        who, _NEW_FRAME_TIMEOUT_S))
+        _settle_slate_throttling(who)      # refuse this capture too if the override could not be taken back
+    _LAST_CAPTURE_FRAME[world_path] = frame()     # no await between this and the caller's capture
+
+
 async def capture_game(path: str, max_res: Optional[int] = None, world=None, *, overwrite: bool = True) -> str:
     """Capture the running game viewport, UMG included, to a PNG file and return its path.
 
     Calls SceneCaptureToolset.SceneCaptureToolset.CaptureGameViewport (as Slate draws it: scene plus
     every widget over the viewport) and writes the decoded image to `path` (folders are created).
+    It first waits for an engine tick with Slate throttling disabled, unless Slate.bAllowThrottling is already 0
+    and a frame has passed since this world's previous capture_game(); no guarantee of a viewport redraw or
+    different pixels, so compare the images where a shot must show a change. RuntimeError when that wait passes
+    30 s, reported when the script resumes, or while the console variable cannot be put back after a wait.
     world defaults to game_world(); pass one of pie_worlds()["clients"] for a client window.
     max_res caps the longest edge; None uses the viewport's own longest edge (a 1:1 shot; the tool's
     default would be 1024), capped by the toolset's configured maximum. Raises RuntimeError when
@@ -4297,8 +4384,10 @@ async def capture_game(path: str, max_res: Optional[int] = None, world=None, *, 
             max_res = 0
         if max_res <= 0:
             max_res = 1024
+    world_path = world.get_path_name()
+    await _await_new_frame(world_path, "vibeue.capture_game")
     result = await exec_tool_await(_SCENE_CAPTURE, "CaptureGameViewport",
-                                   {"world": world.get_path_name(), "maxResolution": int(max_res)})
+                                   {"world": world_path, "maxResolution": int(max_res)})
     image = result.get("image") if isinstance(result, dict) else None
     data = image.get("data") if isinstance(image, dict) else image
     if not data:
@@ -4896,6 +4985,7 @@ class _CvarBracket(object):
         self.tag = "VibeUECvarBracket_" + os.urandom(6).hex()
         # [[name, value before, read, value before the first console write or None, last console write], ...]
         self.before = []
+        self.failed = False       # the last restore() left something in place; call it again
 
     def set(self, name, value, read=_cvar_float):
         if name.lower().startswith("sg."):
@@ -4930,24 +5020,32 @@ class _CvarBracket(object):
         return old
 
     def restore(self, world=None) -> list:
-        """Take this bracket's settings back. world is accepted for callers and not used."""
+        """Take this bracket's settings back. world is accepted for callers and not used. What could not be taken back
+        stays in the bracket, with `failed` True, so restore() can be called again."""
         notes = []
+        self.failed = False
+        left = []
         try:
             unreal.SystemLibrary.execute_console_command(None, "UnsetCVarTag {}".format(self.tag))
         except Exception as exc:
             notes.append("could not remove the Temp settings ({}): {}".format(self.tag, exc))
-        for name, _, read, held, written in reversed(self.before):
+            self.failed = True
+        for entry in reversed(self.before):
+            name, _, read, held, written = entry
             if held is None:
                 continue
             try:
                 now = read(name)
                 if now is None:
                     notes.append("could not read {} back; left at {}".format(name, _format_cvar(written)))
+                    left.insert(0, entry)
                 elif _same_cvar_value(now, written):        # nobody else changed it since
                     unreal.SystemLibrary.execute_console_command(None, "{} {}".format(name, _format_cvar(held)))
             except Exception as exc:
                 notes.append("could not restore {}: {}".format(name, exc))
-        self.before = []
+                left.insert(0, entry)
+        self.before = left
+        self.failed = self.failed or bool(left)
         return notes
 
 
