@@ -148,8 +148,9 @@ source where marked.
 
 - **Installable formats**: `unreal-engine`, `glb`, `gltf`, `fbx`, `converted-files`, `metahuman`; exact
   lower case. Anything else is refused before a download, e.g. `texture-set` (Megascans surfaces and atlases) or
-  `GLTF`: "assetFormat must be unreal-engine, glb, gltf, fbx, converted-files or metahuman, ...". So an
-  agent cannot install a texture-only listing; that needs a person (the Fab tab or fab.com).
+  `GLTF`: "assetFormat must be unreal-engine, glb, gltf, fbx, converted-files or metahuman, ...". `InstallFabListing`
+  cannot install `texture-set`. Once the account owns the listing, its files can be downloaded separately through
+  the signed-in Fab page.
 - **Copy the install option from a search row.** `SearchFabMyLibrary` and `SearchFabListings` rows carry
   `installOptions` (only the installable formats, with `engineVersion` / `distributionMethod`);
   `GetFabListingDetails` has only the `assetFormats` codes (source: `FabToolsetJson.cpp`). Refused before any

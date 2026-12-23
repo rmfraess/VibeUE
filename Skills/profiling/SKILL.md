@@ -375,6 +375,7 @@ call_tool RunConsoleCommand {"command": "Trace.RegionEnd loading_level"}
 ### CSV profiler — aggregates without opening Insights
 
 ```
+call_tool RunConsoleCommand {"command": "CsvProfile startfile=my_run.csv"}   # optional name; must come first, extra arguments to start are ignored
 call_tool RunConsoleCommand {"command": "CsvProfile start"}
 # ... workload ...
 call_tool RunConsoleCommand {"command": "CsvProfile stop"}
@@ -442,7 +443,8 @@ can still return a clearly marked log-only partial summary.
 For comparisons, keep map/route, resolution, scalability, difficulty, power mode, and warm-up fixed.
 For unattended runs, snapshot `get_background_throttling()`, call `set_background_throttling(False)`,
 and restore the prior value afterward — a background editor throttles even with
-`bThrottleCPUWhenNotForeground=false`, and this is the only tool that defeats that. Treat short or
+`bThrottleCPUWhenNotForeground=false`, and this is the only tool that defeats that.
+Verify both `throttling_enabled` and `delegate_override_active` after restoration; setting false alone cannot restore false with no override. Treat short or
 sparse samples as observations, not stable averages. Compare median/p95/p99 and frame counts above
 33/50/100 ms, and separate cold-start/shader/PSO runs from warm-cache runs. Run `ProfileGPU` or
 `stat dumpframe` separately because their instrumentation stalls contaminate traces.
