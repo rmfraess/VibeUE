@@ -303,7 +303,7 @@ Measured in a private `-RenderOffscreen` editor (UE 5.9.0):
 | Override (`realtime_override_message`) | Pushed by | Lift it with |
 |---|---|---|
 | `Background Process` (off) | the editor, every tick while it is unfocused and background throttling is on: an offscreen or unattended editor has it from the first call | `unreal.PerformanceService.set_background_throttling(False)`; gone on the next tick |
-| `Level Editor Subsystem Realtime Override` (off) | `les.editor_set_viewport_realtime(False, key)` | `les.editor_set_viewport_realtime(True, key)`, only while that override is there: with none, the engine logs an ensure (`No realtime override was found`) |
+| `Level Editor Subsystem Realtime Override` (off) | `LevelEditorSubsystem.editor_set_viewport_realtime(False, key)` | the same call with `True`, only while that override is there: with none, the engine logs an ensure (`No realtime override was found`) |
 | `Stats Display` (on) | a stat display (`stat fps`) | the same stat command again |
 
 PIE, Sequencer and some editor modes push overrides of their own (engine source); the same rule applies.

@@ -36,6 +36,11 @@ EXTRA_EDIT_LAYER = "VibeUEReadOnlyDetail"
 # 4 x 4 components of 15 quads, 1 section: 61 x 61 vertices, 6000 x 6000 cm at scale 100
 COMPONENTS, QUADS, SECTIONS = 4, 15, 1
 RES = COMPONENTS * QUADS * SECTIONS + 1
+# 5-9-preview cuts LandscapeService.landscape_exists, delete_landscape, create_landscape, add_layer and
+# get_layer_weights_at_location, and LandscapeMaterialService.create_layer_info_object (the engine covers them): the
+# fixture uses the engine's calls there, and only the get_layer_weights_at_location read is not run.
+SERVICE_CREATE = hasattr(unreal.LandscapeService, "create_landscape")
+POINT_WEIGHTS = hasattr(unreal.LandscapeService, "get_layer_weights_at_location")
 
 
 def _out_dir():
@@ -69,11 +74,7 @@ async def build_fixture():
     else:
         les.new_level(MAP)
     await asyncio.sleep(0.1)
-    if svc.landscape_exists(LABEL):
-        svc.delete_landscape(LABEL)
-    res = svc.create_landscape(unreal.Vector(0, 0, 0), unreal.Rotator(0, 0, 0), unreal.Vector(100, 100, 100),
-                               SECTIONS, QUADS, COMPONENTS, COMPONENTS, LABEL)
-    assert res.success, res.error_message
+    _create_landscape()
 
     # Base layer: a slope plus a bump, written as world heights (cm).
     heights = []
@@ -84,30 +85,74 @@ async def build_fixture():
     assert svc.set_height_in_region(LABEL, 0, 0, RES, RES, heights), "set_height_in_region failed"
 
     # A second edit layer with its own content, so the merged heightmap differs from layer 0.
-    lsub = unreal.get_editor_subsystem(unreal.LandscapeEditorSubsystem)
-    landscape = [a for a in unreal.get_editor_subsystem(unreal.EditorActorSubsystem).get_all_level_actors()
-                 if isinstance(a, unreal.Landscape) and a.get_actor_label() == LABEL][0]
-    names = [str(n) for n in lsub.get_edit_layer_names(landscape)]
-    if EXTRA_EDIT_LAYER not in names:
-        lsub.create_edit_layer(landscape, EXTRA_EDIT_LAYER)
-    lsub.set_active_edit_layer(landscape, EXTRA_EDIT_LAYER)
+    # UE 5.9.0 removed LandscapeEditorSubsystem's get_edit_layer_names / create_edit_layer / set_active_edit_layer
+    # (the 5.9 previews had them); the landscape has create_edit_layer / get_edit_layer / reorder_edit_layer, and
+    # Python cannot set the editing layer. LandscapeService writes into the editing layer, else the bottom one (a
+    # new landscape has none set), so the extra layer goes to the bottom and raise_lower_region writes into it.
+    landscape = _landscapes()[0]
+    extra = _edit_layer(landscape) or landscape.create_edit_layer(EXTRA_EDIT_LAYER)
+    landscape.reorder_edit_layer(extra, 0)
     assert svc.raise_lower_region(LABEL, 4200.0, 4200.0, 800.0, 800.0, 350.0, 400.0), "raise_lower_region failed"
 
     # A painted layer.
-    info = unreal.LandscapeMaterialService.create_layer_info_object(LAYER, ROOT, True)
-    svc.add_layer(LABEL, info.asset_path)
+    _add_layer(landscape)
     assert svc.paint_layer_at_location(LABEL, LAYER, 2000.0, 2500.0, 900.0, 1.0), "paint failed"
 
     for _ in range(10):
         await asyncio.sleep(0.1)
     unreal.EditorLoadingAndSavingUtils.save_dirty_packages(True, True)
     svc.save_landscape(LABEL)
-    return {"edit_layers": [str(n) for n in lsub.get_edit_layer_names(landscape)], "dirty_after_save": _dirty()}
+    return {"extra_edit_layer": _edit_layer(landscape) is not None, "dirty_after_save": _dirty()}
+
+
+def _landscapes():
+    return [a for a in unreal.get_editor_subsystem(unreal.EditorActorSubsystem).get_all_level_actors()
+            if isinstance(a, unreal.Landscape) and a.get_actor_label() == LABEL]
+
+
+def _create_landscape():
+    """The fixture landscape with its min corner at the origin, replacing one from an earlier run."""
+    svc = unreal.LandscapeService
+    if SERVICE_CREATE:
+        if svc.landscape_exists(LABEL):
+            svc.delete_landscape(LABEL)
+        res = svc.create_landscape(unreal.Vector(0, 0, 0), unreal.Rotator(0, 0, 0), unreal.Vector(100, 100, 100),
+                                   SECTIONS, QUADS, COMPONENTS, COMPONENTS, LABEL)
+        assert res.success, res.error_message
+        return
+    for old in _landscapes():
+        unreal.get_editor_subsystem(unreal.EditorActorSubsystem).destroy_actor(old)
+    half = COMPONENTS * QUADS * SECTIONS * 100 / 2   # the engine call takes the centre
+    land = unreal.get_editor_subsystem(unreal.LandscapeEditorSubsystem).create_landscape(
+        unreal.Vector(half, half, 0), unreal.Rotator(0, 0, 0), unreal.Vector(100, 100, 100),
+        unreal.IntPoint(COMPONENTS, COMPONENTS), SECTIONS, QUADS, None, 2)
+    assert land is not None, "LandscapeEditorSubsystem.create_landscape failed"
+    land.set_actor_label(LABEL)
+
+
+def _add_layer(landscape):
+    if SERVICE_CREATE:
+        info = unreal.LandscapeMaterialService.create_layer_info_object(LAYER, ROOT, True)
+        unreal.LandscapeService.add_layer(LABEL, info.asset_path)
+        return
+    existing = ROOT + "/" + LAYER + "_LayerInfo"   # from an earlier run: the engine call refuses to overwrite it
+    info = (unreal.EditorAssetLibrary.load_asset(existing) if unreal.EditorAssetLibrary.does_asset_exist(existing)
+            else unreal.get_editor_subsystem(unreal.LandscapeEditorSubsystem).create_target_layer_info(LAYER, ROOT))
+    assert info is not None, "create_target_layer_info failed"
+    landscape.add_target_layer(LAYER, info)
+
+
+def _edit_layer(landscape):
+    """The extra edit layer, or None: get_edit_layer raises for a name the landscape does not have."""
+    try:
+        return landscape.get_edit_layer(EXTRA_EDIT_LAYER)
+    except RuntimeError:
+        return None
 
 
 def _readers(out_dir):
     svc = unreal.LandscapeService
-    return [
+    readers = [
         ("get_height_at_location", lambda: svc.get_height_at_location(LABEL, 3010.0, 2230.0).height),
         ("get_height_at_location (between vertices)", lambda: svc.get_height_at_location(LABEL, 1234.5, 4321.5).height),
         ("get_height_in_region", lambda: list(svc.get_height_in_region(LABEL, 0, 0, RES, RES))),
@@ -126,6 +171,7 @@ def _readers(out_dir):
         ("get_slope_map", lambda: list(svc.get_slope_map(LABEL, 0.0, 0.0, 6000.0, 6000.0))),
         ("find_flat_areas", lambda: [(v.x, v.y, v.z) for v in svc.find_flat_areas(LABEL, 5.0, 100.0, 5)]),
     ]
+    return [r for r in readers if POINT_WEIGHTS or r[0] != "get_layer_weights_at_location"]
 
 
 def _repr(value):
@@ -137,7 +183,9 @@ def _repr(value):
 
 
 async def run(call_tool):
-    results = {"passed": [], "failed": [], "details": {}, "values": {}}
+    results = {"passed": [], "failed": [], "not_run": [], "details": {}, "values": {}}
+    if not POINT_WEIGHTS:
+        results["not_run"].append("get_layer_weights_at_location")
     world = unreal.get_editor_subsystem(unreal.UnrealEditorSubsystem).get_editor_world()
     if world.get_path_name().split(".")[0] != MAP:
         results["failed"].append("fixture map is not open (run build_fixture first)")

@@ -42,6 +42,7 @@ and remapping through the existing engine Python API; no native service rebuild.
 >
 > **Python-only helpers** (still callable as `unreal.AssetDiscoveryService.*` from `execute_python`,
 > but no longer MCP tools, so don't look for them in `list_toolsets`):
+> `import_asset(src, dest_folder, name)` → `(path, err)`,
 > `import_mesh_into_fresh_folder(src, dest_folder)` → result struct,
 > `import_asset_with_options(src, dest_folder, name, pipeline_overrides, asset_overrides)` → report
 > struct (see *Import with options and a report* below), and
