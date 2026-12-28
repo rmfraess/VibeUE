@@ -1281,7 +1281,6 @@ namespace
 		return true;
 	}
 
-	// Collect the real Niagara compiler diagnostics from every script in the system.
 	// True when a GPU shader that should exist does not, although nothing is waiting to compile: a failed compile can
 	// leave no messages at all (seen on the per-script path, which queues two identical jobs). A missing shader is
 	// expected when shader compiling is off, the translation failed (reported as such) or the platform skips it.
@@ -1298,6 +1297,7 @@ namespace
 #endif
 	}
 
+	// Collect the real Niagara compiler diagnostics from every script in the system.
 	void CollectCompileMessages(UNiagaraSystem* System, bool bErrorsOnly, TArray<FString>& OutMessages)
 	{
 		TArray<TPair<FString, UNiagaraScript*>> Scripts;
