@@ -30,6 +30,97 @@ struct FFreshMeshImportResult
 	FString ErrorMessage;
 };
 
+/** One asset an ImportAssetWithOptions call created or replaced, with the settings it ended with */
+USTRUCT(BlueprintType)
+struct FVibeUEImportedAsset
+{
+	GENERATED_BODY()
+
+	/** Object path (/Game/Props/SM_Crate.SM_Crate) */
+	UPROPERTY(BlueprintReadWrite, Category = "Assets")
+	FString Path;
+
+	/** Class name: StaticMesh, SkeletalMesh, Texture2D, MaterialInstanceConstant, Skeleton, PhysicsAsset, ... */
+	UPROPERTY(BlueprintReadWrite, Category = "Assets")
+	FString AssetClass;
+
+	/**
+	 * Effective settings read from the asset after the import and the asset overrides, as "Name=Value". A static
+	 * mesh: LODs (source LODs), Nanite, LODGroup, RecomputeNormals (LOD 0), Materials. A skeletal mesh: LODs, Nanite,
+	 * RecomputeNormals (LOD 0), Skeleton, PhysicsAsset, Materials. A texture: SRGB, CompressionSettings, LODGroup,
+	 * FlipGreenChannel. A material instance: Parent. Other classes: none.
+	 */
+	UPROPERTY(BlueprintReadWrite, Category = "Assets")
+	TArray<FString> Settings;
+};
+
+/** Result of ImportAssetWithOptions */
+USTRUCT(BlueprintType)
+struct FVibeUEImportReport
+{
+	GENERATED_BODY()
+
+	/**
+	 * True when the import ran, its main asset is in DestinationFolder, every matched asset override applied and
+	 * every asset in Assets was saved. Unmatched asset overrides (UnmatchedAssetOverrides) do not prevent success.
+	 */
+	UPROPERTY(BlueprintReadWrite, Category = "Assets")
+	bool bSuccess = false;
+
+	/** The asset the file is (the mesh over its materials, skeleton and physics asset), as ImportAsset returns it */
+	UPROPERTY(BlueprintReadWrite, Category = "Assets")
+	FString MainAsset;
+
+	/** "Interchange", "TextureFactory" (images: the same path ImportAsset takes) or "Factory" (a legacy importer) */
+	UPROPERTY(BlueprintReadWrite, Category = "Assets")
+	FString Importer;
+
+	/**
+	 * Every asset in DestinationFolder the import created or replaced, also on a failure after the import
+	 * (IMPORT_FAILED, OVERRIDE_FAILED, SAVE_FAILED)
+	 */
+	UPROPERTY(BlueprintReadWrite, Category = "Assets")
+	TArray<FVibeUEImportedAsset> Assets;
+
+	/**
+	 * Objects the importer reported whose package (after redirectors) is outside DestinationFolder: excluded from
+	 * Assets and from this call's overrides and saves. The importer itself may still have changed them.
+	 */
+	UPROPERTY(BlueprintReadWrite, Category = "Assets")
+	TArray<FString> OutsideAssets;
+
+	/** Each pipeline override as set, read back: "<pipeline>.<path>=<value>" */
+	UPROPERTY(BlueprintReadWrite, Category = "Assets")
+	TArray<FString> AppliedPipelineOverrides;
+
+	/** Each asset override as set, read back from the asset: "<asset object path>:<path>=<value>" */
+	UPROPERTY(BlueprintReadWrite, Category = "Assets")
+	TArray<FString> AppliedAssetOverrides;
+
+	/** Asset overrides whose class matched none of the imported assets (not an error) */
+	UPROPERTY(BlueprintReadWrite, Category = "Assets")
+	TArray<FString> UnmatchedAssetOverrides;
+
+	/** True when every asset in Assets was saved */
+	UPROPERTY(BlueprintReadWrite, Category = "Assets")
+	bool bSaved = false;
+
+	/**
+	 * Empty on success, else INVALID_ARGUMENTS, REFUSED, BAD_OVERRIDE or NOT_INTERCHANGE (refused: nothing was
+	 * imported), or IMPORT_FAILED (including a main asset that is unresolved or outside DestinationFolder, and a
+	 * reported path in DestinationFolder that resolves to no object),
+	 * OVERRIDE_FAILED or SAVE_FAILED (Assets lists what the import made in DestinationFolder, and what the import
+	 * replaced stays changed in memory; saves run one asset at a time with no rollback, so on SAVE_FAILED assets
+	 * saved before the failing one are already on disk)
+	 */
+	UPROPERTY(BlueprintReadWrite, Category = "Assets")
+	FString ErrorCode;
+
+	/** Why the call refused or failed, naming the override, asset or file; empty on success */
+	UPROPERTY(BlueprintReadWrite, Category = "Assets")
+	FString ErrorMessage;
+};
+
 /**
  * Result of DeleteAssetUnattended.
  *
@@ -191,7 +282,7 @@ struct FVibeUEMoveAssetsResult
 	FString ErrorMessage;
 };
 
-/** One LOD of a static mesh's render data (a Nanite mesh: its fallback mesh) */
+/** One LOD of a mesh's render data (a Nanite mesh: its fallback mesh) */
 USTRUCT(BlueprintType)
 struct FVibeUEMeshLodSummary
 {
@@ -203,7 +294,8 @@ struct FVibeUEMeshLodSummary
 	UPROPERTY(BlueprintReadWrite, Category = "Assets")
 	int32 Vertices = 0;
 
-	/** Screen size this LOD starts at (the render data's, i.e. the auto-computed one when auto compute is on) */
+	/** Screen size this LOD starts at (the default, not a per-platform override): a static mesh's render data value
+	 *  (the auto-computed one when auto compute is on), a skeletal mesh's LOD setting */
 	UPROPERTY(BlueprintReadWrite, Category = "Assets")
 	float ScreenSize = 0.0f;
 
@@ -211,7 +303,7 @@ struct FVibeUEMeshLodSummary
 	int32 Sections = 0;
 };
 
-/** One material slot of a static mesh */
+/** One material slot of a static or skeletal mesh */
 USTRUCT(BlueprintType)
 struct FVibeUEMeshSlotSummary
 {
@@ -225,7 +317,8 @@ struct FVibeUEMeshSlotSummary
 	FString Material;
 };
 
-/** A one-screen summary of a static mesh (#706): what agents ask of a mesh, without reading every property */
+/** A one-screen summary of a static or skeletal mesh (#706): what agents ask of a mesh, without reading every
+ *  property */
 USTRUCT(BlueprintType)
 struct FVibeUEMeshSummary
 {
@@ -241,6 +334,7 @@ struct FVibeUEMeshSummary
 	UPROPERTY(BlueprintReadWrite, Category = "Assets")
 	FVector BoundsMax = FVector::ZeroVector;
 
+	/** Static meshes only (false for a skeletal mesh) */
 	UPROPERTY(BlueprintReadWrite, Category = "Assets")
 	bool bAutoComputeLodScreenSize = false;
 
@@ -250,9 +344,16 @@ struct FVibeUEMeshSummary
 	UPROPERTY(BlueprintReadWrite, Category = "Assets")
 	bool bNanite = false;
 
-	/** Nanite triangles (0 when Nanite is off) */
+	/** Nanite triangles, 0 when Nanite is off. Read from the getter the asset registry's NaniteTriangles tag uses, so
+	 *  equal to the tag once the mesh has finished building. A Nanite Assembly counts every placed copy of each part
+	 *  (a skeletal assembly also its base mesh); its Lods describe the fallback mesh only */
 	UPROPERTY(BlueprintReadWrite, Category = "Assets")
 	int32 NaniteTriangles = 0;
+
+	/** Nanite vertices, 0 when Nanite is off; the getter of the registry's NaniteVertices tag, counted like
+	 *  NaniteTriangles */
+	UPROPERTY(BlueprintReadWrite, Category = "Assets")
+	int32 NaniteVertices = 0;
 
 	/** Nanite settings that differ from the defaults, as "Name=Value" (e.g. "KeepPercentTriangles=0.500000") */
 	UPROPERTY(BlueprintReadWrite, Category = "Assets")
@@ -261,7 +362,8 @@ struct FVibeUEMeshSummary
 	UPROPERTY(BlueprintReadWrite, Category = "Assets")
 	TArray<FVibeUEMeshSlotSummary> Slots;
 
-	/** UseDefault, SimpleAndComplex, UseSimpleAsComplex or UseComplexAsSimple */
+	/** UseDefault, SimpleAndComplex, UseSimpleAsComplex or UseComplexAsSimple. The collision fields are empty for a
+	 *  skeletal mesh, whose collision is its physics asset */
 	UPROPERTY(BlueprintReadWrite, Category = "Assets")
 	FString CollisionComplexity;
 
@@ -450,10 +552,12 @@ struct FVibeUESoftReferenceReplaceResult
  *    SetContentBrowserPath / GetOpenAssets)
  *  - files on disk: `FileSystemToolset` (ReadTextFile / WriteTextFile / ListDirectory / DeleteFile)
  *
- * MeshSummary (an MCP tool) answers what agents ask of a static mesh in one small result; Epic's
+ * MeshSummary (an MCP tool) answers what agents ask of a static or skeletal mesh in one small result; Epic's
  * `EditorToolset.StaticMeshToolset` has the same numbers as one call each (GetBounds, GetLodCount, GetTriangleCount,
  * GetLodThresholds, GetMaterialSlots, IsNaniteMesh, GetCollisionComplexity) and nothing for Nanite settings or
- * simple-collision shapes.
+ * simple-collision shapes. For a skeletal mesh, Epic's `SkeletalMeshEditor.SkeletalMeshEditorSubsystem` ListLODs tool
+ * has the LOD numbers, but its Nanite counts have no direct Python getter (only the NaniteTriangles / NaniteVertices
+ * asset registry tags).
  *
  * What is left besides is four calls. Two are MCP tools: ReimportAsset, because nothing in the engine
  * surface reimports an asset, and ExportTexture, because the engine's export is PNG-only while
@@ -642,16 +746,81 @@ public:
 	static FString ExportTexture(const FString& AssetPath, const FString& ExportFilePath);
 
 	/**
-	 * A compact summary of a static mesh: bounds, every LOD's triangles / vertices / screen size / sections, Nanite
-	 * (on or off, Nanite triangles, the settings that differ from the defaults), material slots, and collision
-	 * (complexity, profile, simple shapes). About 0.5-1 KB for a typical mesh.
+	 * ImportAsset with import options and a report: the same file routing, replacement and main-asset choice, plus
+	 * Interchange pipeline overrides set before the import, asset property overrides set after it, and the settings
+	 * every created asset ended with. Saves every created asset in DestinationFolder once the overrides are in, one
+	 * at a time, with no rollback if a later save fails.
 	 *
-	 * @param MeshPath - StaticMesh asset path
-	 * @return The summary. Raises a script error when the path is not a StaticMesh.
+	 * Pipeline overrides ("Path=Value") are set on a copy of the project's default Interchange pipeline stack for the
+	 * file (the stack an automated import uses), on every pipeline that has the property. Path is a dotted path of
+	 * C++ property names from the pipeline, through its sub-objects: "MeshPipeline.bBuildNanite=False",
+	 * "MeshPipeline.LodGroup=SmallProp", "CommonMeshesProperties.bRecomputeNormals=False",
+	 * "CommonMeshesProperties.bImportLods=False", "MaterialPipeline.TexturePipeline.bDetectNormalMapTexture=False".
+	 * Object references take soft references only (CommonSkeletalMeshesAndAnimationsProperties.Skeleton=/Game/...).
+	 * Images do not go through Interchange here (see ImportAsset), so pipeline overrides for an image are refused.
+	 *
+	 * Asset overrides ("Class:Path=Value") are set after the import on every imported asset of that class (or a
+	 * subclass), with PreEditChange / PostEditChangeProperty around the change, the notifications a Details panel
+	 * edit sends: a mesh rebuilds, and a texture re-validates its settings (TC_Masks, TC_Normalmap, TC_Alpha and HDR
+	 * compression turn SRGB off). Path names a property and, through structs, a member: "Texture2D:SRGB=False",
+	 * "Texture:CompressionSettings=TC_Masks", "SkeletalMesh:NaniteSettings.bEnabled=True" (Interchange's
+	 * bBuildNanite applies to static meshes only).
+	 *
+	 * DestinationFolder and every override are checked before anything is imported. A folder AssetTools would
+	 * rewrite or reject (characters it replaces, as in "/Game/Props(1)", or an unmounted root) is INVALID_ARGUMENTS.
+	 * Each property on an override's path must carry CPF_Edit, and the leaf and any struct on the way must not carry
+	 * CPF_EditConst (a flag rule, not full Details panel parity: EditCondition and customizations are not
+	 * evaluated). The leaf must be a bool, number, enum, name, string or soft object reference (asset overrides
+	 * also take hard object references); set a struct's members by a dotted path, not the whole struct. A leaf
+	 * holding instanced sub-objects is refused. The value must parse as the property's text form with no parser
+	 * message (the message is in ErrorMessage); checking an asset override's hard object reference may load the
+	 * referenced object. A refusal imports and saves nothing.
+	 *
+	 * Differences from ImportAsset beyond the options: an Interchange import that reports an error is IMPORT_FAILED
+	 * even when it produced assets (ImportAsset returns the main asset); a failure after the import leaves what it
+	 * replaced changed in memory; only assets whose package is in DestinationFolder are overridden and saved by
+	 * this call (OutsideAssets lists the rest, which the importer may still have changed). Where Interchange stores
+	 * the pipelines it ran in an asset's import data, a reimport uses those stored pipelines. Refused during Play In
+	 * Editor, like ImportAsset; a non-image file is refused (REFUSED) from inside a game-thread task.
+	 *
+	 * @param SourceFilePath    - Absolute path to the file on disk
+	 * @param DestinationFolder - Content Browser folder (e.g. "/Game/Props/Crate"), used unchanged; same-named
+	 *                            assets in it are replaced
+	 * @param AssetName         - Optional asset name; if empty, derived from the file name
+	 * @param PipelineOverrides - "Path=Value" entries for the Interchange pipelines; may be empty
+	 * @param AssetOverrides    - "Class:Path=Value" entries for the imported assets; may be empty
+	 * @return FVibeUEImportReport: bSuccess, MainAsset, Importer, Assets (path, class, settings), OutsideAssets, the
+	 *         overrides as applied, UnmatchedAssetOverrides, bSaved, ErrorCode, ErrorMessage
+	 *
+	 * Example:
+	 *   r = unreal.AssetDiscoveryService.import_asset_with_options(
+	 *       "C:/Art/crate.fbx", "/Game/Props/Crate", "SM_Crate",
+	 *       ["MeshPipeline.bBuildNanite=False", "MeshPipeline.LodGroup=SmallProp"], [])
+	 *   for a in r.assets:
+	 *       print(a.path, a.asset_class, list(a.settings))
+	 *   r = unreal.AssetDiscoveryService.import_asset_with_options(
+	 *       "C:/Art/T_Crate_ORM.png", "/Game/Props/Crate", "", [], ["Texture2D:CompressionSettings=TC_Masks"])
+	 */
+	UFUNCTION(BlueprintCallable, Category = "VibeUE|Assets")
+	static FVibeUEImportReport ImportAssetWithOptions(
+		const FString& SourceFilePath,
+		const FString& DestinationFolder,
+		const FString& AssetName,
+		const TArray<FString>& PipelineOverrides,
+		const TArray<FString>& AssetOverrides);
+
+	/**
+	 * A compact summary of a static or skeletal mesh: bounds, every LOD's triangles / vertices / screen size /
+	 * sections, Nanite (on or off, Nanite triangles and vertices, the settings that differ from the defaults),
+	 * material slots, and for a static mesh collision (complexity, profile, simple shapes). About 0.5-1 KB for a
+	 * typical mesh.
+	 *
+	 * @param MeshPath - StaticMesh or SkeletalMesh asset path
+	 * @return The summary. Raises a script error when the path is neither a StaticMesh nor a SkeletalMesh.
 	 *
 	 * Example:
 	 *   s = unreal.AssetDiscoveryService.mesh_summary("/Game/Foliage/SM_Oak_A")
-	 *   print(s.b_nanite, s.nanite_triangles, [(l.triangles, l.screen_size) for l in s.lods])
+	 *   print(s.nanite, s.nanite_triangles, s.nanite_vertices, [(l.triangles, l.screen_size) for l in s.lods])
 	 */
 	UFUNCTION(BlueprintCallable, meta = (AICallable), Category = "VibeUE|Assets")
 	static FVibeUEMeshSummary MeshSummary(const FString& MeshPath);
