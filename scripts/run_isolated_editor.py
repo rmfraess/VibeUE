@@ -16,9 +16,10 @@ on the 5.9 previews) as well as any Python 3.9+.
 What a run does:
 1. Makes a run folder, <project>/Saved/VibeUE/IsolatedRuns/<stamp>-<id>/ (--runs-dir moves it), with a private
    -UserDir inside it, so the run's Saved/ and Intermediate/ never touch the project's or another run's.
-2. Picks a free MCP port (--port auto, the default): from --port-range, never 8000 (the default editor port) nor
-   any port in --avoid-ports, nor one that answers a connection or that another run of this script holds (a
-   lock file under <runs-dir>/_ports, released at the end), so parallel runs get different ports.
+2. Picks a free MCP port (--port auto, the default): from --port-range, never 8000 (the default editor port),
+   8558 (Unreal Zenserver), nor any port in --avoid-ports, nor one that answers a connection or that another run of
+   this script holds (a lock file under <runs-dir>/_ports, released at the end), so parallel runs get different
+   ports.
 3. Starts UnrealEditor.exe <project> [map] -unattended -nosplash -NoLiveCoding -NoCompile -RenderOffscreen
    -nosound -ModelContextProtocolStartServer -ModelContextProtocolPort=<port> -UserDir=<run>/UserDir
    -abslog=<run>/editor.log, with pip's install on startup and the recovery hub switched off by -ini overrides.
@@ -148,7 +149,11 @@ from vibeue_client import Client, ClientError, pid_alive, port_open  # noqa: E40
 EXIT_OK, EXIT_SCRIPT, EXIT_TIMEOUT, EXIT_CRASH, EXIT_START, EXIT_USAGE = 0, 1, 2, 3, 4, 64
 COMMANDLET_ENTRY = os.path.join(HERE, "commandlet_entry.py")
 DEFAULT_PORT_RANGE = "8100-8999"
-ALWAYS_AVOID = {8000}
+ALWAYS_AVOID = {
+    8000,  # default GUI editor MCP port
+    8558,  # Unreal Zenserver (DDC/Zen Storage Server) default port
+}
+DEFAULT_AUTO_GC_HOURS = 24.0
 STATUS = {EXIT_OK: "ok", EXIT_SCRIPT: "script_error", EXIT_TIMEOUT: "timeout", EXIT_CRASH: "crash",
           EXIT_START: "could_not_start"}
 
@@ -307,6 +312,9 @@ class PortLock(object):
 def choose_port(requested, port_range, avoid, lock_folder):
     if requested != "auto":
         port = int(requested)
+        if port in ALWAYS_AVOID:
+            raise RunError("port {} is reserved (always avoided: {})".format(
+                port, ", ".join(str(p) for p in sorted(ALWAYS_AVOID))), EXIT_USAGE)
         lock = PortLock(lock_folder, port)
         if not lock.acquire():
             raise RunError("port {} is held by another isolated run".format(port), EXIT_START)
@@ -659,15 +667,16 @@ def _read_json(path):
     return None
 
 
-def _rmtree(path):
-    for attempt in range(10):
+def _rmtree(path, attempts=10):
+    for attempt in range(attempts):
         try:
             shutil.rmtree(path)
             return True
         except FileNotFoundError:
             return True
         except OSError:
-            time.sleep(0.5 + attempt * 0.5)   # a shader worker still closing its files
+            if attempt + 1 < attempts:
+                time.sleep(0.5 + attempt * 0.5)   # a shader worker still closing its files
     return False
 
 
@@ -852,33 +861,65 @@ def _no_venv_needed(locks, pip_dir, set_to=None):
 
 # --- garbage collection ---------------------------------------------------------------------------
 
-def gc_runs(runs_root, hours):
+def gc_runs(runs_root, hours, rmtree_attempts=10):
     """Delete run folders older than `hours` whose runner and editor are both gone."""
     removed, kept = [], []
     if not os.path.isdir(runs_root):
         return removed, kept
     cutoff = time.time() - float(hours) * 3600.0
-    for name in sorted(os.listdir(runs_root)):
+    try:
+        entries = sorted(os.listdir(runs_root))
+    except OSError:
+        return removed, kept
+    for name in entries:
         path = os.path.join(runs_root, name)
         if name.startswith("_") or not os.path.isdir(path):
             continue
-        info = _read_json(os.path.join(path, "run.json")) or {}
+        info = _read_json(os.path.join(path, "run.json"))
+        if not isinstance(info, dict):
+            info = {}
         if pid_alive(info.get("editor_pid")) or (pid_alive(info.get("runner_pid")) and not info.get("finished")):
             kept.append(name)
             continue
-        if os.path.getmtime(path) > cutoff:
+        try:
+            mtime = os.path.getmtime(path)
+        except FileNotFoundError:
+            continue
+        except OSError:
             kept.append(name)
             continue
-        (removed if _rmtree(path) else kept).append(name)
+        if mtime > cutoff:
+            kept.append(name)
+            continue
+        (removed if _rmtree(path, attempts=rmtree_attempts) else kept).append(name)
     ports = os.path.join(runs_root, "_ports")
     if os.path.isdir(ports):
-        for name in os.listdir(ports):
+        try:
+            port_entries = os.listdir(ports)
+        except OSError:
+            port_entries = []
+        for name in port_entries:
             lock = os.path.join(ports, name)
             if name.endswith(".lock") and not _lock_alive(lock):
                 try:
                     os.remove(lock)
                 except OSError:
                     pass
+    return removed, kept
+
+
+def auto_gc_runs(runs_root, hours=DEFAULT_AUTO_GC_HOURS):
+    """Best-effort cleanup of stale run folders (>24h by default) before starting a run.
+
+    Non-fatal: locked files, permission errors, or races with parallel runs are skipped so the new run still starts.
+    """
+    try:
+        removed, kept = gc_runs(runs_root, hours, rmtree_attempts=1)
+    except Exception as exc:
+        _log("auto-gc skipped ({})".format(exc))
+        return [], []
+    if removed:
+        _log("auto-gc removed {} old run(s)".format(len(removed)))
     return removed, kept
 
 
@@ -1372,7 +1413,8 @@ def parse_args(argv):
                         help="seconds to wait for a graceful exit (default 60)")
     parser.add_argument("--port", default="auto", help="MCP port, or auto (default)")
     parser.add_argument("--port-range", default=DEFAULT_PORT_RANGE, help="where auto looks (default 8100-8999)")
-    parser.add_argument("--avoid-ports", default="", help="comma-separated ports auto must not take (8000 never is)")
+    parser.add_argument("--avoid-ports", default="",
+                        help="comma-separated ports auto must not take (8000 and 8558 never are)")
     parser.add_argument("--rhi", choices=("offscreen", "null"),
                         help="offscreen = -RenderOffscreen (renders; the editor's default), null = -nullrhi (no GPU; "
                              "the default with --commandlet, where offscreen adds -AllowCommandletRendering)")
@@ -1459,6 +1501,8 @@ def main(argv=None):
     except RunError as exc:
         _log(str(exc))
         return exc.code
+    if args.gc is None:
+        auto_gc_runs(runs_root)
     run = Run(args, uproject, engine)
     t0 = time.monotonic()
     code = EXIT_START

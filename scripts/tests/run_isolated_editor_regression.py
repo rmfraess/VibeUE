@@ -1218,6 +1218,185 @@ def rhi_unit_checks():
         shutil.rmtree(folder, ignore_errors=True)
 
 
+def port_avoid_unit_checks():
+    """Port 8558 (Unreal Zenserver) and 8000 are never selected by choose_port, auto or explicit (no editor)."""
+    import run_isolated_editor as runner
+    check("port avoid: ALWAYS_AVOID includes 8000 and 8558 (Zenserver)", True,
+          8000 in runner.ALWAYS_AVOID and 8558 in runner.ALWAYS_AVOID)
+    folder = tempfile.mkdtemp(prefix="ports-")
+    locks = os.path.join(folder, "_ports")
+    real_free, real_randrange = runner._port_free, runner.random.randrange
+    runner._port_free = lambda port: True
+    try:
+        try:
+            lock = runner.choose_port("auto", "8558-8558", set(), locks)
+            lock.release()
+            only_8558 = ("selected", lock.port)
+        except runner.RunError as exc:
+            only_8558 = ("error", exc.code)
+        check("port avoid: auto on range 8558-8558 refuses to select 8558",
+              ("error", runner.EXIT_USAGE), only_8558)
+
+        picked = []
+        for idx in (0, 1):
+            runner.random.randrange = lambda n, i=idx: i % n
+            lock = runner.choose_port("auto", "8557-8559", set(), locks)
+            picked.append(lock.port)
+            lock.release()
+        check("port avoid: auto on 8557-8559 skips 8558 for every start offset",
+              (False, [8557, 8559]), (8558 in picked, sorted(picked)))
+
+        for reserved in ("8558", "8000"):
+            try:
+                lock = runner.choose_port(reserved, runner.DEFAULT_PORT_RANGE, set(), locks)
+                lock.release()
+                got = ("selected", lock.port)
+            except runner.RunError as exc:
+                got = ("error", exc.code)
+            check("port avoid: explicit --port {} is refused".format(reserved),
+                  ("error", runner.EXIT_USAGE), got)
+
+        lock = runner.choose_port("8559", runner.DEFAULT_PORT_RANGE, set(), locks)
+        got_port = lock.port
+        lock.release()
+        check("port avoid: explicit non-reserved --port 8559 still works", 8559, got_port)
+    finally:
+        runner._port_free, runner.random.randrange = real_free, real_randrange
+        shutil.rmtree(folder, ignore_errors=True)
+
+
+def auto_gc_unit_checks():
+    """Auto-GC cleans >24h stale run folders on startup safely, skips fresh/alive/locked runs and --gc (no editor)."""
+    import contextlib
+    import io
+    import run_isolated_editor as runner
+
+    class Proc(object):
+        pid = 1
+        returncode = 0
+
+        def poll(self):
+            return 0
+
+    class FakeRun(runner.Run):
+        def launch(self):
+            os.makedirs(self.userdir, exist_ok=True)
+            self.proc = Proc()
+
+        def wait_ready(self):
+            pass
+
+        def run_script(self):
+            return runner.EXIT_OK
+
+        def run_commandlet(self):
+            return runner.EXIT_OK
+
+        def shutdown(self, kill_now=False):
+            pass
+
+        def check_saves(self):
+            pass
+
+        def check_log_errors(self):
+            pass
+
+    def make_dir(root, name, age_hours, run_json=None):
+        path = os.path.join(root, name)
+        os.makedirs(path, exist_ok=True)
+        with open(os.path.join(path, "marker.txt"), "w", encoding="utf-8") as handle:
+            handle.write("x")
+        if run_json is not None:
+            with open(os.path.join(path, "run.json"), "w", encoding="utf-8") as handle:
+                json.dump(run_json, handle)
+        stamp = time.time() - age_hours * 3600.0
+        os.utime(path, (stamp, stamp))
+        return path
+
+    folder = tempfile.mkdtemp(prefix="autogc-")
+    runs = os.path.join(folder, "runs")
+    os.makedirs(runs)
+    with open(os.path.join(folder, "Host.uproject"), "w", encoding="utf-8") as handle:
+        handle.write("{}")
+    real = runner.Run, runner.find_engine, runner.shutil.rmtree, runner.gc_runs, runner.auto_gc_runs
+    try:
+        runner.Run = FakeRun
+        runner.find_engine = lambda *args, **kwargs: folder
+
+        old_stale = make_dir(runs, "20260101-000001-aaaa", 48.0,
+                             {"runner_pid": 0x7FFFFFF0, "editor_pid": None, "finished": "2026-01-01T00:00:01Z"})
+        fresh_run = make_dir(runs, "20260101-000002-bbbb", 1.0,
+                             {"runner_pid": 0x7FFFFFF0, "editor_pid": None, "finished": "2026-01-01T00:00:02Z"})
+        old_alive = make_dir(runs, "20260101-000003-cccc", 48.0,
+                             {"runner_pid": os.getpid(), "editor_pid": None, "finished": None})
+        underscore = make_dir(runs, "_pip", 48.0)
+        old_locked = make_dir(runs, "20260101-000004-dddd", 48.0,
+                              {"runner_pid": 0x7FFFFFF0, "editor_pid": None, "finished": "2026-01-01T00:00:04Z"})
+
+        real_rmtree = real[2]
+
+        def rmtree_with_lock(path, *args, **kwargs):
+            if os.path.normcase(os.path.abspath(path)) == os.path.normcase(os.path.abspath(old_locked)):
+                raise PermissionError("simulated locked file")
+            return real_rmtree(path, *args, **kwargs)
+
+        runner.shutil.rmtree = rmtree_with_lock
+        printed = io.StringIO()
+        with contextlib.redirect_stdout(printed):
+            code = runner.main(["--project", folder, "--exec", "1", "--runs-dir", runs])
+        out = json.loads(printed.getvalue().strip().splitlines()[-1])
+        check("auto-gc: editor run cleans >24h stale dir, keeps fresh/alive/underscore/locked, exits 0",
+              (0, "ok", False, True, True, True, True),
+              (code, out.get("status"), os.path.isdir(old_stale), os.path.isdir(fresh_run),
+               os.path.isdir(old_alive), os.path.isdir(underscore), os.path.isdir(old_locked)))
+
+        runner.shutil.rmtree = real_rmtree
+        cmd_stale = make_dir(runs, "20260101-000005-eeee", 30.0)
+        printed = io.StringIO()
+        with contextlib.redirect_stdout(printed):
+            code = runner.main(["--project", folder, "--commandlet", "--exec", "1", "--runs-dir", runs])
+        out = json.loads(printed.getvalue().strip().splitlines()[-1])
+        check("auto-gc: --commandlet run cleans >24h stale dir and keeps fresh dir",
+              (0, "ok", False, True), (code, out.get("status"), os.path.isdir(cmd_stale), os.path.isdir(fresh_run)))
+
+        def boom(*args, **kwargs):
+            raise OSError("simulated gc error")
+
+        runner.gc_runs = boom
+        printed = io.StringIO()
+        with contextlib.redirect_stdout(printed):
+            code = runner.main(["--project", folder, "--exec", "1", "--runs-dir", runs])
+        out = json.loads(printed.getvalue().strip().splitlines()[-1])
+        check("auto-gc: unexpected gc_runs error is non-fatal", (0, "ok"), (code, out.get("status")))
+
+        gc_calls, auto_calls = [], []
+
+        def spy_gc(root, hours, **kwargs):
+            gc_calls.append((root, hours))
+            return [], []
+
+        def spy_auto(root, hours=runner.DEFAULT_AUTO_GC_HOURS):
+            auto_calls.append((root, hours))
+            return [], []
+
+        runner.gc_runs, runner.auto_gc_runs = spy_gc, spy_auto
+        printed = io.StringIO()
+        with contextlib.redirect_stdout(printed):
+            code = runner.main(["--project", folder, "--gc", "24", "--runs-dir", runs])
+        check("auto-gc: standalone --gc 24 does not trigger auto_gc_runs recursively",
+              (0, 1, 24.0, 0), (code, len(gc_calls), gc_calls[0][1] if gc_calls else None, len(auto_calls)))
+
+        del gc_calls[:], auto_calls[:]
+        printed = io.StringIO()
+        with contextlib.redirect_stdout(printed):
+            code = runner.main(["--project", folder, "--gc", "48", "--exec", "1", "--runs-dir", runs])
+        check("auto-gc: explicit --gc 48 with --exec does not also trigger auto_gc_runs",
+              (0, 1, 48.0, 0), (code, len(gc_calls), gc_calls[0][1] if gc_calls else None, len(auto_calls)))
+    finally:
+        runner.Run, runner.find_engine, runner.shutil.rmtree, runner.gc_runs, runner.auto_gc_runs = real
+        shutil.rmtree(folder, ignore_errors=True)
+
+
 def commandlet_rhi_checks(project, common, folder):
     """A check that needs a renderer: refused in the default commandlet (-nullrhi), run with --rhi offscreen."""
     def switches(out):
@@ -1499,6 +1678,8 @@ def main():
         print("{} passed, {} failed".format(RESULTS.count(True), failed))
         return 1 if failed else 0
     rhi_unit_checks()
+    port_avoid_unit_checks()
+    auto_gc_unit_checks()
     if args.scan_only or args.commandlet_only or args.runner_only:
         if args.commandlet_only:
             commandlet_checks(args.project, args.priority, folder)
